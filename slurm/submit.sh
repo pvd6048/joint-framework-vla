@@ -22,9 +22,9 @@ if [[ ${SUBMIT:-0} == 1 ]]; then
 fi
 seqid=0
 job(){
-    local stage=$1 profile=$2 hours=$3 dep=$4 arm=$5 n=$6 part=gpu_small
-    [[ $profile != 4g.96gb ]] || part=gpu_medium
-    local opts=(-p "$part" --cpus-per-task=6 --mem=64G --time="$hours:00:00" -J "jv-$stage-$arm-$seed" -o "$dir/%j.log")
+    local stage=$1 profile=$2 hours=$3 dep=$4 arm=$5 n=$6 part=gpu_small mem=32G
+    if [[ $profile == 4g.96gb ]]; then part=gpu_medium; mem=64G; fi
+    local opts=(-p "$part" --cpus-per-task=6 --mem="$mem" --time="$hours:00:00" -J "jv-$stage-$arm-$seed" -o "$dir/%j.log")
     [[ $profile == cpu ]] || opts+=(--gres="gpu:$profile:1")
     [[ -z $dep ]] || opts+=(--dependency="afterok:$dep" --kill-on-invalid-dep=yes)
     local args=(slurm/job.sh "$tag" "$seed" "$stage" "$arm" "$n")

@@ -20,6 +20,8 @@ For subsequent updates commit and push on the Mac, repeat the transfer script, t
 
 ## Step 3. Run the small pilot
 
+The 24 GB MIG profile permits up to 45 GiB of host memory on gpu_small. Submission and retry scripts request 32 GiB there and 64 GiB for the 96 GB profile. If the first submission was rejected, use a fresh tag because the run directory is created before sbatch runs.
+
     cd ~/VLA/pranav-joint
     bash slurm/submit.sh pilot01 pilot 1
     SUBMIT=1 bash slurm/submit.sh pilot01 pilot 1

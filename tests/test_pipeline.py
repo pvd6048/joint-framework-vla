@@ -19,6 +19,9 @@ class Pipeline(unittest.TestCase):
             )
             jobs = [line for line in output.splitlines() if "sbatch" in line]
             self.assertEqual(len(jobs), count)
+            for job in jobs:
+                expected = "32G" if "gpu:1g.24gb:1" in job else "64G"
+                self.assertIn(f"--mem={expected}", job.split())
             self.assertTrue(
                 all(int(line.split("--time=")[1].split(":")[0]) <= 5 for line in jobs)
             )
