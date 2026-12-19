@@ -22,4 +22,5 @@ if [[ ! -f "$VLU_DATA_DIR/libero_goal_no_noops_1.0.0_lerobot/READY" ]]; then
     VLU_DATA_DIR=/scratch/ayon.borthakur/VLA/data "$MAIN_PY" -m joint.prepare
 fi
 test -s "$VLU_DATA_DIR/libero_goal_no_noops_1.0.0_lerobot/READY"
+"$MAIN_PY" -c 'from joint.groot import signature; print("Verified metadata", sorted(signature()["data"]))'
 echo 'PREP PASSED'

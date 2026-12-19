@@ -1,7 +1,6 @@
 """Hooks for the pinned N1.6 decoder. Model imports are lazy for CPU tests."""
 
 import argparse
-import hashlib
 import os
 import time
 from pathlib import Path
@@ -108,19 +107,12 @@ def parity(model, inputs, horizon, dims):
 def signature():
     from vlu.config import BASE_MODEL, GOAL_DATASET
 
-    files = [GOAL_DATASET / "READY"] + [
-        GOAL_DATASET / "meta" / s
-        for s in (
-            "stats.json",
-            "relative_stats.json",
-            "episodes.jsonl",
-            "modality.json",
-        )
-    ]
+    from joint.metadata import dataset_fingerprints
+
     return dict(
         base=str(BASE_MODEL),
         revision=os.getenv("GR00T_COMMIT", ""),
-        data={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files},
+        data=dataset_fingerprints(GOAL_DATASET),
     )
 
 
