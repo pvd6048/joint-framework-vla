@@ -47,12 +47,12 @@ This launches seeds 0, 1 and 2 together. For one seed use a different tag and re
 | Job | MIG profile | Partition | Requested time | Dependency |
 | --- | --- | --- | --- | --- |
 | Calibration once | 1g.24gb | gpu_small | 1 h | none |
-| Cache per seed | 4g.96gb | gpu_medium | 3 h | calibration |
+| Cache per seed | 4g.96gb | gpu_large | 3 h | calibration |
 | E0 fit and audit | 1g.24gb | gpu_small | 1 h | cache |
 | E3 fit and audit | 1g.24gb | gpu_small | 4 h | cache |
 | E5 fit and audit | 1g.24gb | gpu_small | 5 h | cache |
 | E6 fit and audit | 1g.24gb | gpu_small | 5 h | cache |
-| Evaluation per arm | 4g.96gb | gpu_medium | 3 h each | corresponding fit |
+| Evaluation per arm | 4g.96gb | gpu_large | 3 h each | corresponding fit |
 
 One calibration plus nine jobs per seed gives 10 or 28 jobs. Requests total 31 or 91 slice-hours. The old planning ranges were 9 h 25 min–23 h 10 min for one seed and 27 h 15 min–68 h 30 min for three. These are unmeasured estimates. This implementation uses serial simulator resets and fresh numerical audits. Estimate rollout cost from measured seconds per reset × 1,000 per arm, adding model startup. Adjust time requests in submit.sh before a new submission. The scheduler limits are per job, 24 h small and 48 h medium according to the handoff. A slice-hour on 24 GB differs from a slice-hour on 96 GB. Only one 96 GB slice was reported, so those stages may queue serially.
 
@@ -74,8 +74,14 @@ Find the original stage in jobs.txt. Confirm it stopped with sacct and fix the c
 
 Replace 123456 with your ID. Check dependencies yourself before retrying. Failed afterok dependencies may cancel child jobs. Resubmit those stages in order after each prerequisite succeeds. Partial submissions may have no child IDs. Here is an explicit example for one missing E5 evaluation after its fit succeeds.
 
-    sbatch -p gpu_medium --gres=gpu:4g.96gb:1 --cpus-per-task=6 --mem=64G --time=08:00:00 -o /scratch/ayon.borthakur/VLA/pranav-joint/runs/study01/%j.log slurm/job.sh study01 0 eval E5 50
+    sbatch -p gpu_large --gres=gpu:4g.96gb:1 --cpus-per-task=6 --mem=64G --time=08:00:00 -o /scratch/ayon.borthakur/VLA/pranav-joint/runs/study01/%j.log slurm/job.sh study01 0 eval E5 50
 
-Record any manually submitted IDs separately. Cache resumes per completed goal, training every 100 episodes or 30 minutes and evaluation per reset. The last incomplete stage repeats from its last saved boundary. Never run two writers on one stage. Calibration OOM may require changing the calibration profile to 4g.96gb and its partition to gpu_medium. Cache OOM can be addressed with BATCH=2 SUBMIT=1 bash slurm/submit.sh pilot02 pilot 1. Keep the same BATCH value on retries. Use a fresh tag if changing batch size mid-run.
+Record any manually submitted IDs separately. Cache resumes per completed goal, training every 100 episodes or 30 minutes and evaluation per reset. The last incomplete stage repeats from its last saved boundary. Never run two writers on one stage. Calibration OOM may require changing the calibration profile to 4g.96gb and its partition to gpu_large. Cache OOM can be addressed with BATCH=2 SUBMIT=1 bash slurm/submit.sh pilot02 pilot 1. Keep the same BATCH value on retries. Use a fresh tag if changing batch size mid-run.
 
 Pending Resources or Priority means waiting. QOS or association limits concern the shared allocation. Ask the cluster administrator for the correct account or QOS if Slurm requests it. Use srun for all GPU diagnostics. No GPU memory is pooled between slices.
+
+### Resume after only the pilot calibration was accepted
+
+If jobs.txt contains only one calibration and it completed successfully, substitute that job ID for 123456 below. This submits the remaining nine jobs without rerunning calibration. The script checks accounting and the fit marker before submission.
+
+    RESUME_CAL=123456 SUBMIT=1 bash slurm/submit.sh pilot02 pilot 1

@@ -17,13 +17,25 @@ dir="$VLU_STORE/runs/$tag"
 if [[ ${SUBMIT:-0} == 1 ]]; then
     test -x "$MAIN_PY" && test -x "$SIM_PY" && test -f "$VLU_STORE/joint_data/libero_goal_no_noops_1.0.0_lerobot/READY" || exit 3
     mkdir -p "$VLU_STORE/runs"
-    mkdir "$dir"
-    cp -R joint slurm "$dir/"
+    if [[ -n ${RESUME_CAL:-} ]]; then
+        [[ $RESUME_CAL =~ ^[0-9]+$ && $mode == pilot && $count == 1 ]] || exit 2
+        if [[ $(cat "$dir/jobs.txt") != "$RESUME_CAL 0 calibrate E5 1" ]]; then
+            echo "Expected only the specified calibration in jobs.txt"; exit 4
+        fi
+        state=$(sacct -nX -j "$RESUME_CAL" -o State -P | head -1)
+        if [[ $state != COMPLETED || ! -f "$dir/s0-cal/E5/DONE" ]]; then
+            echo "Calibration status: $state. Check $dir/$RESUME_CAL.log before continuing."; exit 5
+        fi
+        cp slurm/{submit,retry}.sh "$dir/slurm/"
+    else
+        mkdir "$dir"
+        cp -R joint slurm "$dir/"
+    fi
 fi
 seqid=0
 job(){
     local stage=$1 profile=$2 hours=$3 dep=$4 arm=$5 n=$6 part=gpu_small mem=32G
-    if [[ $profile == 4g.96gb ]]; then part=gpu_medium; mem=64G; fi
+    if [[ $profile == 4g.96gb ]]; then part=gpu_large; mem=64G; fi
     local opts=(-p "$part" --cpus-per-task=6 --mem="$mem" --time="$hours:00:00" -J "jv-$stage-$arm-$seed" -o "$dir/%j.log")
     [[ $profile == cpu ]] || opts+=(--gres="gpu:$profile:1")
     [[ -z $dep ]] || opts+=(--dependency="afterok:$dep" --kill-on-invalid-dep=yes)
@@ -39,8 +51,12 @@ job(){
     fi
 }
 seed=0
-job calibrate 1g.24gb 1 '' E5 1
-cal=$id
+if [[ -n ${RESUME_CAL:-} ]]; then
+    cal='' # already completed, so no stale Slurm dependency
+else
+    job calibrate 1g.24gb 1 '' E5 1
+    cal=$id
+fi
 for ((seed=0;seed<count;seed++)); do
     job cache 4g.96gb 3 "$cal" all "$frames"
     cache=$id

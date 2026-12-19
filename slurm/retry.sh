@@ -14,8 +14,8 @@ read -r prev seed stage arm n < <(awk -v id="$old" '$1==id{print;exit}' "$dir/jo
 part=gpu_small
 gpu=1g.24gb
 mem=32G
-if [[ $stage == cache || $stage == eval ]]; then part=gpu_medium; gpu=4g.96gb; mem=64G; fi
-if [[ $hours -gt 24 ]]; then part=gpu_medium; fi
+if [[ $stage == cache || $stage == eval ]]; then part=gpu_large; gpu=4g.96gb; mem=64G; fi
+if [[ $hours -gt 24 && $part == gpu_small ]]; then echo "gpu_small limit is 24 hours"; exit 2; fi
 ((hours<=48)) || exit 2
 if [[ -n $(squeue -h -j "$old" -o %T 2>/dev/null || true) ]]; then echo "Job still queued"; exit 1; fi
 id=$(sbatch --parsable -p "$part" --gres="gpu:$gpu:1" --time="$hours:00:00" --cpus-per-task=6 --mem="$mem" -J "jv-$stage-$arm-$seed" -o "$dir/%j.log" slurm/job.sh "$tag" "$seed" "$stage" "$arm" "$n")

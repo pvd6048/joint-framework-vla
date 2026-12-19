@@ -22,6 +22,8 @@ class Pipeline(unittest.TestCase):
             for job in jobs:
                 expected = "32G" if "gpu:1g.24gb:1" in job else "64G"
                 self.assertIn(f"--mem={expected}", job.split())
+                partition = "gpu_large" if expected == "64G" else "gpu_small"
+                self.assertIn(f"-p {partition} ", job)
             self.assertTrue(
                 all(int(line.split("--time=")[1].split(":")[0]) <= 5 for line in jobs)
             )
