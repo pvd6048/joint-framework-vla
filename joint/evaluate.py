@@ -1,0 +1,73 @@
+"""One model per arm. Switch heads and reseed the flow generator for every reset."""
+
+import json
+import os
+import secrets
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import torch
+
+from joint.groot import Correction, base, signature
+from joint.mathops import STREAM, encoder
+from joint.run import load
+
+
+def evaluate(out, resets):
+    import zmq
+
+    from vlu.eval.serve import Gr00tSimPolicyWrapper, NodePolicy, PolicyServer
+
+    if not (out / "DONE").exists():
+        raise RuntimeError("Fit or deletion checks incomplete")
+    cfg = json.loads((out / "config.json").read_text())
+    meta = cfg["manifest"]
+    if any(meta[k] != v for k, v in signature().items()):
+        raise ValueError("Data or model changed")
+    model, processor, _ = base(cfg["seed"])
+    policy = Gr00tSimPolicyWrapper(NodePolicy(model, processor))
+    net = encoder(meta["width"], cfg["p"])
+    net.load_state_dict(load(out / "projection.pt"))
+    heads = [load(out / f"head{i}.pt")["w"].float().cuda() for i in range(len(STREAM))]
+    hook = Correction(net.eval().cuda(), meta["horizon"], heads[0])
+    handle = model.action_head.action_decoder.register_forward_hook(hook)
+    token = secrets.token_hex(16)
+    server = PolicyServer(policy=policy, host="127.0.0.1", port=0, api_token=token)
+
+    def select(index, noise):
+        hook.w = heads[index]
+        torch.manual_seed(noise)
+        return {}
+
+    server.register_endpoint("select", select)
+    port = server.socket.getsockopt_string(zmq.LAST_ENDPOINT).split(":")[-1]
+    env = dict(
+        os.environ, CUDA_VISIBLE_DEVICES="", MUJOCO_EGL_DEVICE_ID="0", JOINT_TOKEN=token
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        subprocess.run(
+            [
+                env["SIM_PY"],
+                "-m",
+                "joint.sim",
+                str(out),
+                port,
+                str(resets),
+                str(cfg["seed"]),
+            ],
+            env=env,
+            check=True,
+        )
+        if hook.calls == 0 and not list((out / "rollouts").glob("*.json")):
+            raise RuntimeError("No rollout output")
+        print("Decoder calls in this invocation:", hook.calls)
+    finally:
+        handle.remove()
+
+
+if __name__ == "__main__":
+    evaluate(Path(sys.argv[1]), int(sys.argv[2]))
