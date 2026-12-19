@@ -85,3 +85,7 @@ Pending Resources or Priority means waiting. QOS or association limits concern t
 If jobs.txt contains only one calibration and it completed successfully, substitute that job ID for 123456 below. This submits the remaining nine jobs without rerunning calibration. The script checks accounting and the fit marker before submission.
 
     RESUME_CAL=123456 SUBMIT=1 bash slurm/submit.sh pilot02 pilot 1
+
+### Partial submission due to a shared account quota
+
+Run `bash slurm/continue.sh pilot03 pilot 1` for one pass, substituting the existing tag, mode and seed count. Set WAIT_FOR_SLOTS=1 before the command to wait in the foreground and retry quota rejections every two minutes. Ctrl+C during the sleep stops waiting and leaves submitted jobs alone. Use only one launcher. The latest ID for each stage comes from jobs.txt. Completed dependencies are dropped and active ones retain afterok. A failed or unknown job stops resumption for inspection. Do not use a new tag or cancel unrelated jobs. Check job accounting after the last submission as well.
