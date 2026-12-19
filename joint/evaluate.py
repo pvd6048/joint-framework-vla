@@ -31,20 +31,30 @@ def evaluate(out, resets):
     net = encoder(meta["width"], cfg["p"])
     net.load_state_dict(load(out / "projection.pt"))
     heads = [load(out / f"head{i}.pt")["w"].float().cuda() for i in range(len(STREAM))]
+    extra_path = out / "extra.pt"
+    extra = (
+        {k: v.float().cuda() for k, v in load(extra_path).items()}
+        if extra_path.exists()
+        else {}
+    )
     hook = Correction(net.eval().cuda(), meta["horizon"], heads[0])
     handle = model.action_head.action_decoder.register_forward_hook(hook)
     token = secrets.token_hex(16)
     server = PolicyServer(policy=policy, host="127.0.0.1", port=0, api_token=token)
 
     def select(index, noise):
-        hook.w = heads[index]
+        hook.w = extra[index] if isinstance(index, str) else heads[index]
         torch.manual_seed(noise)
         return {}
 
     server.register_endpoint("select", select)
     port = server.socket.getsockopt_string(zmq.LAST_ENDPOINT).split(":")[-1]
     env = dict(
-        os.environ, CUDA_VISIBLE_DEVICES="", MUJOCO_EGL_DEVICE_ID="0", JOINT_TOKEN=token
+        os.environ,
+        CUDA_VISIBLE_DEVICES="",
+        MUJOCO_EGL_DEVICE_ID="0",
+        JOINT_TOKEN=token,
+        JOINT_EXTRA=json.dumps(list(extra)),
     )
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

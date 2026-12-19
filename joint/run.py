@@ -7,7 +7,18 @@ from pathlib import Path
 
 import torch
 
-from joint.mathops import ARMS, AUX, STREAM, Ledger, encoder, episode, mse, solve, stats
+from joint.mathops import (
+    ARMS,
+    STUDY,
+    AUX,
+    STREAM,
+    Ledger,
+    encoder,
+    episode,
+    mse,
+    solve,
+    stats,
+)
 
 
 def save(obj, path):
@@ -92,6 +103,7 @@ def practice(root, out, arm, net, cfg, device):
             arm,
             torch.Generator().manual_seed(seed + 123456789),
             lam=cfg.lam,
+            beta=getattr(cfg, "beta", 0.1),
         )
         opt.zero_grad(set_to_none=True)
         loss.backward()
@@ -159,11 +171,21 @@ def downstream(root, out, net, cfg, device):
             )
         if (
             not torch.isfinite(w).all()
-            or not rel < 1e-6
-            or not all(p["drift"] < 1e-8 for p in probes.values())
+            or not rel < 1e-10
+            or not all(p["drift"] < 1e-12 for p in probes.values())
         ):
             raise ArithmeticError((i, rel, probes))
-        audits.append(dict(index=i, active=active, relative_error=rel, probes=probes))
+        audits.append(
+            dict(
+                condition=torch.linalg.cond(
+                    s + cfg.lam * torch.eye(len(s), device=device, dtype=s.dtype)
+                ).item(),
+                index=i,
+                active=active,
+                relative_error=rel,
+                probes=probes,
+            )
+        )
         save(dict(w=w.cpu(), active=active, seen=seen), out / f"head{i}.pt")
     save(ledger.records, out / "active_records.pt")
     (out / "audit.json").write_text(json.dumps(audits, indent=2, allow_nan=False))
@@ -197,16 +219,20 @@ def fit(cfg, arm):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("mode", choices=["toy", *ARMS])
+    p.add_argument("mode", choices=["toy", *STUDY])
     p.add_argument("root", type=Path)
     p.add_argument("--steps", type=int, default=1000)
     p.add_argument("--rows", type=int, default=256)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--p", type=int, default=256)
     p.add_argument("--lam", type=float, default=1.0)
+    p.add_argument("--beta", type=float, default=0.1)
     p.add_argument("--lr", type=float, default=0.0003)
     p.add_argument("--device", default="cuda")
+    p.add_argument("--study", action="store_true", help="Run all variants in toy mode")
     a = p.parse_args()
+    if a.study and a.mode != "toy":
+        p.error("--study is a toy-mode option")
     if min(a.steps, a.rows, a.p, a.lam, a.lr) <= 0:
         p.error("Positive hyperparameters required")
     if a.mode == "toy":
@@ -214,8 +240,12 @@ if __name__ == "__main__":
         a.device = "cpu"
         torch.set_num_threads(1)
         toy(a.root)
-        for arm in ARMS:
+        for arm in STUDY if a.study else ARMS:
             fit(a, arm)
+            if a.study:
+                from joint.transfer import analyze
+
+                analyze(a.root, arm, a.device)
     else:
         if load(a.root / "manifest.pt")["seed"] != a.seed:
             raise ValueError("Wrong cache seed")

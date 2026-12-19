@@ -4,6 +4,7 @@ import torch
 from torch import nn
 
 ARMS = ("E0", "E3", "E5", "E6")
+STUDY = (*ARMS, "E5C", "E5W", "E6C")
 STREAM = (
     ("ABC", "ABC"),
     ("AC", "ABC"),
@@ -59,12 +60,22 @@ def mse(a, b):
 
 
 @torch.no_grad()
-def intervention(x, y, w, omitted, fraction, threshold, random, rng):
-    # Per-row derivative of sum of squared output errors, W held fixed.
-    scores = (x * (2 * (x @ w - y) @ w.T)).abs().mean(1)
+def importance(x, y, w, method):
+    if method == "gradient":
+        return (x * (2 * (x @ w - y) @ w.T)).abs().mean(1)
+    if method in ("contribution", "weighted"):
+        return x.abs().mean(1) * w.norm(dim=1)
+    raise ValueError(method)
+
+
+@torch.no_grad()
+def intervention(x, y, w, omitted, fraction, threshold, random, rng, method="gradient"):
+    scores = importance(x, y, w, method)
     own = scores[omitted]
     others = torch.cat((scores[:omitted], scores[omitted + 1 :])).mean(0)
     ratio = own / (own + others + 1e-12)
+    if method == "weighted":
+        ratio = ratio * own
     candidates = torch.where(own > threshold)[0]
     count = min(len(candidates), int(fraction * len(own)))
     chosen = candidates[ratio[candidates].topk(count).indices]
@@ -91,7 +102,7 @@ def episode(
     fixed=None,
 ):
     """Inputs have axes [goal, rows, feature or velocity]. Returns loss and diagnostics."""
-    if arm not in ARMS[1:] or not 0 <= fraction <= 1:
+    if arm not in STUDY[1:] or not 0 <= fraction <= 1:
         raise ValueError("Invalid episode configuration")
     retain = [i for i in range(len(x)) if i != omitted]
 
@@ -105,7 +116,17 @@ def episode(
         fixed
         if fixed is not None
         else intervention(
-            x, y, wf, omitted, fraction if gamma else 0, threshold, arm == "E6", rng
+            x,
+            y,
+            wf,
+            omitted,
+            fraction if gamma else 0,
+            threshold,
+            arm in ("E6", "E6C"),
+            rng,
+            {"E5C": "contribution", "E6C": "contribution", "E5W": "weighted"}.get(
+                arm, "gradient"
+            ),
         )
     )
     f, r, masked = z @ wf, z[retain] @ wr, (z[retain] * keep) @ wr

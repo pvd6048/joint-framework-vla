@@ -1,5 +1,7 @@
 # Joint Framework VLA — a removable GR00T correction
 
+For the seven-arm study, isolated B1 baseline and paired transfer curves, see [TRANSFER.md](TRANSFER.md). Use a separate checkout and a fresh tag.
+
 Start with this guide. [IITG_SLURM.md](IITG_SLURM.md) covers transfer, setup, submissions, restart and interpretation. [METHOD.md](METHOD.md) walks through the computation. [VALIDATION.md](VALIDATION.md) separates CPU evidence from untested cluster work.
 
 ## 1. Understand the smallest example

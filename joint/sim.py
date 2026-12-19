@@ -20,7 +20,12 @@ client.socket.setsockopt(__import__("zmq").RCVTIMEO, 180000)
 _worker["client"] = client
 folder = out / "rollouts"
 folder.mkdir(exist_ok=True)
-for i, seen in enumerate(["ABC", "ABC", "ABCD", "ABCDE", "ABCDE"]):
+schedule = list(enumerate(["ABC", "ABC", "ABCD", "ABCDE", "ABCDE"]))
+schedule.extend(
+    (label, label.split("-")[-1])
+    for label in json.loads(os.environ.get("JOINT_EXTRA", "[]"))
+)
+for i, seen in schedule:
     for task in seen:
         for reset in range(resets):
             file = folder / f"{i}-{task}-{reset:02}.json"
