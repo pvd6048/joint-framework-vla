@@ -15,7 +15,7 @@ from joint.run import load
 from joint.render import select_renderer
 
 
-def evaluate(out, resets):
+def evaluate(out, resets, curve=None):
     import zmq
 
     from vlu.eval.serve import Gr00tSimPolicyWrapper, NodePolicy, PolicyServer
@@ -37,12 +37,18 @@ def evaluate(out, resets):
     net = encoder(meta["width"], cfg["p"])
     net.load_state_dict(load(out / "projection.pt"))
     heads = [load(out / f"head{i}.pt")["w"].float().cuda() for i in range(len(STREAM))]
-    extra_path = out / "extra.pt"
+    extra_path = out / "extra.pt" if curve is None else curve / "curve.pt"
     extra = (
         {k: v.float().cuda() for k, v in load(extra_path).items()}
         if extra_path.exists()
         else {}
     )
+    if curve is not None:
+        from joint.acquisition import BUDGETS, STAGES
+
+        if set(extra) != {f"n{n}-{k}" for n in BUDGETS for k in STAGES}:
+            raise ValueError("Incomplete acquisition heads")
+        out = curve
     hook = Correction(
         net.eval().cuda(), meta["horizon"], heads[0], meta["model_horizon"]
     )
@@ -60,6 +66,7 @@ def evaluate(out, resets):
     env.update(
         JOINT_TOKEN=token,
         JOINT_EXTRA=json.dumps(list(extra)),
+        JOINT_CURVE="1" if curve is not None else "0",
     )
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

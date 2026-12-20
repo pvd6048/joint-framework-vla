@@ -21,6 +21,8 @@ _worker["client"] = client
 folder = out / "rollouts"
 folder.mkdir(exist_ok=True)
 schedule = list(enumerate(["ABC", "ABC", "ABCD", "ABCDE", "ABCDE"]))
+if os.environ.get("JOINT_CURVE") == "1":
+    schedule = []
 schedule.extend(
     (label, label.split("-")[-1])
     for label in json.loads(os.environ.get("JOINT_EXTRA", "[]"))
