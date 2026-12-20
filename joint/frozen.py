@@ -9,7 +9,7 @@ import threading
 
 import torch
 
-from joint.groot import base, signature
+from joint.groot import base, matches
 from joint.mathops import STREAM
 from joint.render import select_renderer
 
@@ -62,7 +62,12 @@ def run(source, out, report_only):
     if cfg["arm"] != "E5" or not (source / "DONE").is_file():
         raise ValueError("Expected completed E5 calibration fit")
     contract = dict(
-        policy="frozen-no-hook", seed=seed, manifest=cfg["manifest"], resets=1
+        policy="adapter-only"
+        if "adapter_sha256" in cfg["manifest"]
+        else "frozen-no-hook",
+        seed=seed,
+        manifest=cfg["manifest"],
+        resets=1,
     )
     if report_only:
         if json.loads((out / "baseline.json").read_text()) != contract:
@@ -73,7 +78,7 @@ def run(source, out, report_only):
     from vlu.eval.serve import Gr00tSimPolicyWrapper, NodePolicy, PolicyServer
 
     meta = cfg["manifest"]
-    if any(meta[k] != v for k, v in signature().items()):
+    if not matches(meta):
         raise ValueError("Data or model changed since calibration")
     out.mkdir(parents=True, exist_ok=True)
     marker = out / "baseline.json"
@@ -91,7 +96,7 @@ def run(source, out, report_only):
         meta["model_horizon"],
     ):
         raise ValueError("Action horizons changed")
-    # No projection, no learned weights, and no decoder hook.
+    # No projection or decoder hook. base() may include a frozen auxiliary adapter.
     policy = Gr00tSimPolicyWrapper(NodePolicy(model, processor))
     token = secrets.token_hex(16)
     server = PolicyServer(policy=policy, host="127.0.0.1", port=0, api_token=token)

@@ -30,7 +30,8 @@ class NodePolicy(Gr00tPolicy):
         # bf16, as NVIDIA's Gr00tPolicy. Training and the probe losses run under bf16 autocast, which
         # casts every linear layer's weights to bf16 per matmul, so this does not hide weight changes
         # that training-time outputs could see (only LayerNorm weights and biases lose precision).
-        self.model = model.to(dtype=torch.bfloat16)
+        # base() already cast GR00T before installing FP32 LoRA weights.
+        self.model = model if getattr(model, "_joint_mixed_precision", False) else model.to(dtype=torch.bfloat16)
         processor.eval()
         self.processor = processor
         self.embodiment_tag = EmbodimentTag(EMBODIMENT)

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import torch
 
-from joint.groot import Correction, base, signature
+from joint.groot import Correction, base, matches
 from joint.mathops import STREAM, encoder
 from joint.run import load
 from joint.render import select_renderer
@@ -24,7 +24,7 @@ def evaluate(out, resets, curve=None):
         raise RuntimeError("Fit or deletion checks incomplete")
     cfg = json.loads((out / "config.json").read_text())
     meta = cfg["manifest"]
-    if any(meta[k] != v for k, v in signature().items()):
+    if not matches(meta):
         raise ValueError("Data or model changed")
     env = select_renderer()
     model, processor, mcfg = base(cfg["seed"])

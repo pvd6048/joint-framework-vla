@@ -19,6 +19,10 @@ def base(seed):
     model = (
         load_model(config, None).eval().requires_grad_(False).to(dtype=torch.bfloat16)
     )
+    if os.getenv("JOINT_ADAPTER"):
+        from joint.auxiliary import install
+
+        install(model, os.environ["JOINT_ADAPTER"], original_signature())
     model.action_head.state_dropout_prob = 0.0
     valid = len(modality_configs(config)["action"].delta_indices)
     total = model.action_head.action_horizon
@@ -135,7 +139,7 @@ def parity(model, inputs, horizon, dims):
         handle.remove()
 
 
-def signature():
+def original_signature():
     from vlu.config import BASE_MODEL, GOAL_DATASET
 
     from joint.metadata import dataset_fingerprints
@@ -148,13 +152,49 @@ def signature():
     )
 
 
-def cache(root, seed, batch, limit):
+def signature():
+    result = original_signature()
+    if os.getenv("JOINT_ADAPTER"):
+        from joint.auxiliary import digest
+
+        result["adapter_sha256"] = digest(os.environ["JOINT_ADAPTER"])
+    return result
+
+
+def separate(data, train, test):
+    if set(train) & set(test) or set(data["demo"].tolist()) != set(train + test):
+        raise ValueError("Invalid train/test IDs")
+
+    def subset(ids):
+        return {
+            key: value[
+                torch.isin(
+                    data["frames"][:, 0] if key == "frames" else data["demo"],
+                    torch.tensor(ids),
+                )
+            ]
+            for key, value in data.items()
+        }
+
+    return subset(train), subset(test)
+
+
+def matches(meta):
+    current = signature()
+    return all(meta.get(k) == v for k, v in current.items()) and meta.get(
+        "adapter_sha256"
+    ) == current.get("adapter_sha256")
+
+
+def cache(root, seed, batch, limit, selection=None):
     from vlu.data import load_demos, make_sample
     from vlu.tasks import GOAL_TASK_NAMES, TASKS
 
     TASKS.update(dict(zip(AUX, GOAL_TASK_NAMES[5:])))
     root.mkdir(parents=True, exist_ok=True)
     contract = dict(seed=seed, batch=batch, limit=limit, **signature())
+    if selection is not None:
+        contract["selection"] = selection
     path = root / "inputs.pt"
     if path.exists() and load(path) != contract:
         raise ValueError("Run settings changed, use a fresh directory")
@@ -169,7 +209,20 @@ def cache(root, seed, batch, limit):
         start = time.monotonic()
         demos = load_demos(mcfg, (k,))[k]
         picks = demos.index
-        if limit:
+        if selection is not None:
+            from joint.auxiliary import divide, select
+
+            if k in AUX:
+                ids = divide(picks)[1]
+                picks = select(picks, ids, selection["practice_frames"], ord(k))
+                if len({j for j, _ in picks}) < 2:
+                    raise ValueError("Insufficient practice coverage")
+            else:
+                ids = selection[k]
+                picks = [r for r in picks if r[0] in ids]
+                if set(ids) != {j for j, _ in picks}:
+                    raise ValueError("Missing demo")
+        elif limit:
             picks = [
                 picks[i]
                 for i in torch.linspace(0, len(picks) - 1, limit)
@@ -177,8 +230,14 @@ def cache(root, seed, batch, limit):
                 .unique()
                 .tolist()
             ]
-        if not limit and len(set(i for i, _ in picks)) != len(demos.episodes):
+        if (
+            selection is None
+            and not limit
+            and len(set(i for i, _ in picks)) != len(demos.episodes)
+        ):
             raise ValueError("An episode has no valid chunk")
+        if selection is not None and k not in AUX:
+            picks += [r for r in demos.index if r[0] in selection["test"][k]]
         hs, ys, ids = [], [], []
         for i in range(0, len(picks), batch):
             rows = picks[i : i + batch]
@@ -192,17 +251,23 @@ def cache(root, seed, batch, limit):
             hs.append(h.flatten(0, 1))
             ys.append(y.flatten(0, 1))
             ids.extend(j for j, _ in rows for _ in range(horizon))
-        save(
-            dict(
-                h=torch.cat(hs),
-                y=torch.cat(ys),
-                demo=torch.tensor(ids),
-                frames=torch.tensor(picks),
-            ),
-            file,
+        data = dict(
+            h=torch.cat(hs),
+            y=torch.cat(ys),
+            demo=torch.tensor(ids),
+            frames=torch.tensor(picks),
         )
+        del hs, ys
+        if selection is not None and k not in AUX:
+            train, test = separate(data, selection[k], selection["test"][k])
+            save(test, root / f"held-{k}.pt")
+            save(train, file)
+            del train, test
+        else:
+            save(data, file)
+        del data
         print(k, len(picks), "frames", time.monotonic() - start, "seconds", flush=True)
-        del demos, hs, ys
+        del demos
     sample = load(root / "A.pt")
     save(
         dict(
