@@ -99,3 +99,26 @@ If the log shows Audits passed and then an EGL initialization error, keep the or
 Read cal-eval-JOBID.log in the checkout. This separate job expects runs/TAG/s0-cal/E5/DONE. It checks for a nonblank task A camera frame in a clean simulator process before loading the policy. With the default Mesa setting it tries OSMesa and then software EGL. The policy keeps its CUDA allocation. No driver or package changes are made. If all renderer attempts fail, inspect the individual exceptions in the log. Missing simulator libraries may require cluster support.
 
 The job skips existing rollout files and verifies the 20 checkpoint/task records before printing CALIBRATION EVALUATION PASSED. This validates execution, independent of task success. This standalone recovery does not update any dependency ledger.
+
+### Frozen GR00T alongside calibration
+
+Once the E5 fit has written DONE, submit from the project directory with
+`sbatch slurm/frozen.sbatch calibration04`. This independent 90-minute job requests
+the same 24 GB slice type, CPU count and RAM as the calibration. Slurm may queue it.
+Watch frozen-JOBID.log. Repeating the same command after a timeout skips saved records.
+
+The baseline uses the same GR00T processor, auxiliary normalization, simulator,
+20-rollout order, reset IDs and noise seeds. It never loads the projection or
+ridge weights. It uses an independent server port and saves under s0-cal/frozen.
+Each task repeats its one reset and seed across checkpoints. Treat these as five
+unique task starts. Compare acquisition at checkpoint 0 for A/B/C, 2 for D and
+3 for E. Repeated frozen runs can reveal variation even at a fixed seed.
+
+If E5 is still running when the frozen job ends, refresh the table after E5 finishes.
+
+    source slurm/env.sh
+    "$MAIN_PY" -m joint.frozen "$VLU_STORE/runs/calibration04/s0-cal/E5" --report
+
+The table prints success (1 or 0) and steps. A matching pair of failures does
+not establish the cause. Check more resets and inspect the observation and action
+pipeline before interpreting a zero score as a limitation of the checkpoint.

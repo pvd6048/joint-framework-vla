@@ -1,0 +1,121 @@
+"""Replay calibration with frozen GR00T only, writing to an independent directory."""
+
+import argparse
+import json
+from pathlib import Path
+import secrets
+import subprocess
+import threading
+
+import torch
+
+from joint.groot import base, signature
+from joint.mathops import STREAM
+from joint.render import select_renderer
+
+
+def compare(source, out, seed):
+    rows = []
+    for checkpoint, (_, seen) in enumerate(STREAM):
+        for task in seen:
+            name = f"{checkpoint}-{task}-00.json"
+            pair = {}
+            for label, root in (("frozen", out), ("E5", source)):
+                path = root / "rollouts" / name
+                if not path.exists() and label == "E5":
+                    continue
+                record = json.loads(path.read_text())
+                if (
+                    record["task"],
+                    record["checkpoint"],
+                    record["init_index"],
+                    record["noise"],
+                ) != (task, checkpoint, 0, seed * 10000 + 100 * ord(task)) or type(
+                    record["success"]
+                ) is not bool:
+                    raise ValueError(f"Invalid or unmatched rollout {path}")
+                pair[label] = dict(success=record["success"], steps=record["steps"])
+            rows.append(dict(checkpoint=checkpoint, task=task, **pair))
+    print("checkpoint task frozen E5 (success/steps)")
+    for row in rows:
+        print(
+            row["checkpoint"],
+            row["task"],
+            *[
+                f"{int(row[k]['success'])}/{row[k]['steps']}" if k in row else "pending"
+                for k in ("frozen", "E5")
+            ],
+        )
+    print(
+        "Matched",
+        sum("E5" in r for r in rows),
+        "of",
+        len(rows),
+        "rollouts. Five distinct initial task/seed pairs.",
+    )
+    return rows
+
+
+def run(source, out, report_only):
+    cfg = json.loads((source / "config.json").read_text())
+    seed = cfg["seed"]
+    if cfg["arm"] != "E5" or not (source / "DONE").is_file():
+        raise ValueError("Expected completed E5 calibration fit")
+    contract = dict(
+        policy="frozen-no-hook", seed=seed, manifest=cfg["manifest"], resets=1
+    )
+    if report_only:
+        if json.loads((out / "baseline.json").read_text()) != contract:
+            raise ValueError("Different baseline settings")
+        return compare(source, out, seed)
+
+    import zmq
+    from vlu.eval.serve import Gr00tSimPolicyWrapper, NodePolicy, PolicyServer
+
+    meta = cfg["manifest"]
+    if any(meta[k] != v for k, v in signature().items()):
+        raise ValueError("Data or model changed since calibration")
+    out.mkdir(parents=True, exist_ok=True)
+    marker = out / "baseline.json"
+    if marker.exists():
+        if json.loads(marker.read_text()) != contract:
+            raise ValueError("Different baseline settings")
+    elif any(out.iterdir()):
+        raise ValueError("Expected empty baseline directory")
+    else:
+        marker.write_text(json.dumps(contract, indent=2))
+    env = select_renderer()
+    model, processor, mcfg = base(seed)
+    if (len(mcfg["action"].delta_indices), model.action_head.action_horizon) != (
+        meta["horizon"],
+        meta["model_horizon"],
+    ):
+        raise ValueError("Action horizons changed")
+    # No projection, no learned weights, and no decoder hook.
+    policy = Gr00tSimPolicyWrapper(NodePolicy(model, processor))
+    token = secrets.token_hex(16)
+    server = PolicyServer(policy=policy, host="127.0.0.1", port=0, api_token=token)
+
+    def select(index, noise):
+        torch.manual_seed(noise)
+        return {}
+
+    server.register_endpoint("select", select)
+    port = server.socket.getsockopt_string(zmq.LAST_ENDPOINT).split(":")[-1]
+    env.update(JOINT_TOKEN=token, JOINT_EXTRA="[]")
+    threading.Thread(target=server.run, daemon=True).start()
+    subprocess.run(
+        [env["SIM_PY"], "-m", "joint.sim", str(out), port, "1", str(seed)],
+        env=env,
+        check=True,
+    )
+    compare(source, out, seed)
+    print("FROZEN BASELINE PASSED")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("source", type=Path)
+    parser.add_argument("--report", action="store_true")
+    args = parser.parse_args()
+    run(args.source, args.source.parent / "frozen", args.report)
