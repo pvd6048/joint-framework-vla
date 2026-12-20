@@ -11,13 +11,16 @@ from joint.mathops import AUX
 from joint.run import load, save
 
 
-def base(seed):
+def base(seed, weights=None):
     from vlu.model import build_processor, gr00t_config, load_model, modality_configs
 
     torch.manual_seed(seed)
     config = gr00t_config()
     model = (
-        load_model(config, None).eval().requires_grad_(False).to(dtype=torch.bfloat16)
+        load_model(config, weights)
+        .eval()
+        .requires_grad_(False)
+        .to(dtype=torch.bfloat16)
     )
     if os.getenv("JOINT_ADAPTER"):
         from joint.auxiliary import install
@@ -49,7 +52,7 @@ def action_slice(tokens, total, valid):
     return slice(start, start + valid)
 
 
-def capture(model, inputs, horizon, dims=7):
+def capture(model, inputs, horizon, dims=7, fusion=None):
     # Pinned GR00T returns masked elementwise squared errors. Make the decoder
     # output a fresh fp32 leaf to recover the signed residual, no backbone graph.
     seen = []
@@ -89,13 +92,15 @@ def capture(model, inputs, horizon, dims=7):
             torch.testing.assert_close(
                 y.square(), loss[:, :horizon, :dims].float(), atol=1e-5, rtol=1e-4
             )
-            return h[:, real].cpu(), y.detach().cpu()
+            features = fusion.take(h, real) if fusion else h[:, real]
+            return features.cpu(), y.detach().cpu()
     finally:
         handle.remove()
 
 
 class Correction:
-    def __init__(self, net, horizon, w, total=None):
+    def __init__(self, net, horizon, w, total=None, fusion=None):
+        self.fusion = fusion
         self.total = horizon if total is None else total
         self.net, self.horizon, self.w = net, horizon, w
         self.calls = 0
@@ -104,7 +109,7 @@ class Correction:
     def __call__(self, module, args, out):
         self.calls += 1
         real = action_slice(out.size(1), self.total, self.horizon)
-        h = args[0][:, real]
+        h = self.fusion.take(args[0], real) if self.fusion else args[0][:, real]
         delta = self.net(h.float()) @ self.w
         updated = out.clone()
         updated[:, real, : delta.size(-1)] += delta.to(out.dtype)
@@ -112,20 +117,26 @@ class Correction:
 
 
 @torch.no_grad()
-def parity(model, inputs, horizon, dims):
+def parity(model, inputs, horizon, dims, blocks=None):
     """Same flow noise, same final chunk, with and without a zero residual."""
 
     def action():
         torch.manual_seed(9123)
         return model.get_action(dict(inputs))["action_pred"].float()
 
+    from joint.fusion import Fusion
+
     original = action()
+    fusion = Fusion(model, blocks) if blocks else None
     hook = Correction(
-        torch.nn.Identity(), horizon, None, model.action_head.action_horizon
+        torch.nn.Identity(), horizon, None, model.action_head.action_horizon, fusion
     )
 
     def zero(module, args, out):
-        hook.w = out.new_zeros((args[0].size(-1), dims), dtype=torch.float32)
+        width = args[0].size(-1) + (
+            sum(x.size(-1) for x in fusion.values.values()) if fusion else 0
+        )
+        hook.w = out.new_zeros((width, dims), dtype=torch.float32)
         return hook(module, args, out)
 
     handle = model.action_head.action_decoder.register_forward_hook(zero)
@@ -137,6 +148,8 @@ def parity(model, inputs, horizon, dims):
         print("Zero correction parity passed", hook.calls, "steps", flush=True)
     finally:
         handle.remove()
+        if fusion:
+            fusion.close()
 
 
 def original_signature():
@@ -202,6 +215,10 @@ def cache(root, seed, batch, limit, selection=None):
     model, processor, mcfg = base(seed)
     horizon = len(mcfg["action"].delta_indices)
     total = model.action_head.action_horizon
+    blocks = (selection or {}).get("blocks")
+    from joint.fusion import Fusion
+
+    fusion = None
     for n, k in enumerate(AUX + "ABCDE"):
         file = root / f"{k}.pt"
         if file.exists():
@@ -248,10 +265,12 @@ def cache(root, seed, batch, limit, selection=None):
             torch.manual_seed(seed * 10000000 + n * 100000 + i)
             samples = [make_sample(processor, mcfg, demos, *row) for row in rows]
             inputs = dict(processor.collator(samples)["inputs"])
-            if n == 0 and i == 0:
-                parity(model, inputs, horizon, 7)
-                torch.manual_seed(seed * 10000000)
-            h, y = capture(model, inputs, horizon)
+            if i == 0 and (n == 0 or (blocks and fusion is None)):
+                parity(model, inputs, horizon, 7, blocks)
+                if blocks:
+                    fusion = Fusion(model, blocks)
+                torch.manual_seed(seed * 10000000 + n * 100000 + i)
+            h, y = capture(model, inputs, horizon, fusion=fusion)
             hs.append(h.flatten(0, 1))
             ys.append(y.flatten(0, 1))
             ids.extend(j for j, _ in rows for _ in range(horizon))
@@ -272,6 +291,8 @@ def cache(root, seed, batch, limit, selection=None):
         del data
         print(k, len(picks), "frames", time.monotonic() - start, "seconds", flush=True)
         del demos
+    if fusion:
+        fusion.close()
     sample = load(root / "A.pt")
     save(
         dict(

@@ -79,10 +79,14 @@ def report(root, arms):
     print("BEHAVIOR", result)
 
 
-def main(root, previous, phase, smoke):
+def main(root, previous, phase, smoke, multi=False):
     arm = "E5"
     root.mkdir(exist_ok=True, parents=True)
     ids = selection(previous, smoke)
+    if multi:
+        from joint.fusion import BLOCKS
+
+        ids["blocks"] = list(BLOCKS)
     if os.getenv("JOINT_ADAPTER"):
         folder = Path(os.environ["JOINT_ADAPTER"]).parent
         ids["splits"] = json.loads((folder / "splits.json").read_text())
@@ -123,10 +127,21 @@ def main(root, previous, phase, smoke):
 
         run(root / arm, root / "adapter_only", False)
     elif phase == "report":
-        report(root, ["E5", "adapter_only"] if os.getenv("JOINT_ADAPTER") else ["E5"])
+        report(
+            root,
+            ["E5", "adapter_only"]
+            if os.getenv("JOINT_ADAPTER") and not multi
+            else ["E5"],
+        )
     else:
         raise ValueError(phase)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4] == "smoke")
+    main(
+        Path(sys.argv[1]),
+        Path(sys.argv[2]),
+        sys.argv[3],
+        sys.argv[4] == "smoke",
+        sys.argv[4] == "multi",
+    )

@@ -88,7 +88,7 @@ def run(source, out, report_only):
     print("FROZEN BASELINE PASSED")
 
 
-def replay(out, cfg, tasks=""):
+def replay(out, cfg, tasks="", weights=None):
     seed = cfg["seed"]
     import zmq
     from vlu.eval.serve import Gr00tSimPolicyWrapper, NodePolicy, PolicyServer
@@ -97,7 +97,7 @@ def replay(out, cfg, tasks=""):
     if not matches(meta):
         raise ValueError("Data or model changed since calibration")
     env = select_renderer()
-    model, processor, mcfg = base(seed)
+    model, processor, mcfg = base(seed, weights)
     if not tasks and (
         len(mcfg["action"].delta_indices),
         model.action_head.action_horizon,

@@ -49,8 +49,12 @@ def evaluate(out, resets, curve=None):
         if set(extra) != {f"n{n}-{k}" for n in BUDGETS for k in STAGES}:
             raise ValueError("Incomplete acquisition heads")
         out = curve
+    from joint.fusion import Fusion
+
+    blocks = meta.get("selection", {}).get("blocks")
+    fusion = Fusion(model, blocks) if blocks else None
     hook = Correction(
-        net.eval().cuda(), meta["horizon"], heads[0], meta["model_horizon"]
+        net.eval().cuda(), meta["horizon"], heads[0], meta["model_horizon"], fusion
     )
     handle = model.action_head.action_decoder.register_forward_hook(hook)
     token = secrets.token_hex(16)
@@ -89,6 +93,8 @@ def evaluate(out, resets, curve=None):
         print("Decoder calls in this invocation:", hook.calls)
     finally:
         handle.remove()
+        if fusion:
+            fusion.close()
 
 
 if __name__ == "__main__":
