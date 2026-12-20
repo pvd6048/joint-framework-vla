@@ -20,9 +20,29 @@ def base(seed):
         load_model(config, None).eval().requires_grad_(False).to(dtype=torch.bfloat16)
     )
     model.action_head.state_dropout_prob = 0.0
+    valid = len(modality_configs(config)["action"].delta_indices)
+    total = model.action_head.action_horizon
     processor = build_processor(config)
+    print(
+        f"Action horizons: LIBERO={valid}, loaded processor={processor.max_action_horizon}, GR00T={total}",
+        flush=True,
+    )
+    action_slice(total, total, valid)
+    # The pinned from_pretrained ignores max_action_horizon overrides.
+    # Match the decoder length and right-pad only in memory.
+    processor.max_action_horizon = total
     processor.eval()
     return model, processor, modality_configs(config)
+
+
+def action_slice(tokens, total, valid):
+    """Decoder sequence = context | real actions | right padding."""
+    if not 0 < valid <= total <= tokens:
+        raise ValueError(
+            f"Invalid horizons: valid={valid}, total={total}, tokens={tokens}"
+        )
+    start = tokens - total
+    return slice(start, start + valid)
 
 
 def capture(model, inputs, horizon, dims=7):
@@ -46,35 +66,44 @@ def capture(model, inputs, horizon, dims=7):
             result = model(inputs)
             ((h, pred),) = seen
             mask = result["action_mask"].bool()
+            total = getattr(model.action_head, "action_horizon", mask.shape[1])
+            real = action_slice(pred.size(1), total, horizon)
+            expected = torch.zeros_like(mask)
+            expected[:, :horizon, :dims] = True
             if (
-                mask.shape[1] != horizon
-                or not mask[:, :, :dims].all()
-                or mask[:, :, dims:].any()
+                mask.shape[1] != total
+                or mask.shape[2] < dims
+                or h.shape[:2] != pred.shape[:2]
+                or not torch.equal(mask, expected)
                 or not torch.isfinite(pred).all()
             ):
-                raise ValueError("Expected contiguous valid LIBERO action coordinates")
+                raise ValueError(
+                    f"Invalid LIBERO mask or decoder output: mask={mask.shape}, valid={horizon}, total={total}, dims={dims}"
+                )
             loss = result["action_loss"]
-            y = -0.5 * torch.autograd.grad(loss.sum(), pred)[0][:, -horizon:, :dims]
+            y = -0.5 * torch.autograd.grad(loss.sum(), pred)[0][:, real, :dims]
             torch.testing.assert_close(
-                y.square(), loss[:, :, :dims].float(), atol=1e-5, rtol=1e-4
+                y.square(), loss[:, :horizon, :dims].float(), atol=1e-5, rtol=1e-4
             )
-            return h[:, -horizon:].cpu(), y.detach().cpu()
+            return h[:, real].cpu(), y.detach().cpu()
     finally:
         handle.remove()
 
 
 class Correction:
-    def __init__(self, net, horizon, w):
+    def __init__(self, net, horizon, w, total=None):
+        self.total = horizon if total is None else total
         self.net, self.horizon, self.w = net, horizon, w
         self.calls = 0
 
     @torch.no_grad()
     def __call__(self, module, args, out):
         self.calls += 1
-        h = args[0][:, -self.horizon :]
+        real = action_slice(out.size(1), self.total, self.horizon)
+        h = args[0][:, real]
         delta = self.net(h.float()) @ self.w
         updated = out.clone()
-        updated[:, -self.horizon :, : delta.size(-1)] += delta.to(out.dtype)
+        updated[:, real, : delta.size(-1)] += delta.to(out.dtype)
         return updated
 
 
@@ -87,7 +116,9 @@ def parity(model, inputs, horizon, dims):
         return model.get_action(dict(inputs))["action_pred"].float()
 
     original = action()
-    hook = Correction(torch.nn.Identity(), horizon, None)
+    hook = Correction(
+        torch.nn.Identity(), horizon, None, model.action_head.action_horizon
+    )
 
     def zero(module, args, out):
         hook.w = out.new_zeros((args[0].size(-1), dims), dtype=torch.float32)
@@ -110,6 +141,7 @@ def signature():
     from joint.metadata import dataset_fingerprints
 
     return dict(
+        action_layout="valid-prefix-v1",
         base=str(BASE_MODEL),
         revision=os.getenv("GR00T_COMMIT", ""),
         data=dataset_fingerprints(GOAL_DATASET),
@@ -129,8 +161,7 @@ def cache(root, seed, batch, limit):
     save(contract, path)
     model, processor, mcfg = base(seed)
     horizon = len(mcfg["action"].delta_indices)
-    if horizon != model.action_head.action_horizon:
-        raise ValueError("Horizon mismatch")
+    total = model.action_head.action_horizon
     for n, k in enumerate(AUX + "ABCDE"):
         file = root / f"{k}.pt"
         if file.exists():
@@ -174,7 +205,13 @@ def cache(root, seed, batch, limit):
         del demos, hs, ys
     sample = load(root / "A.pt")
     save(
-        dict(**contract, width=sample["h"].shape[-1], dims=7, horizon=horizon),
+        dict(
+            **contract,
+            width=sample["h"].shape[-1],
+            dims=7,
+            horizon=horizon,
+            model_horizon=total,
+        ),
         root / "manifest.pt",
     )
 

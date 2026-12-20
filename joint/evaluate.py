@@ -26,7 +26,12 @@ def evaluate(out, resets):
     meta = cfg["manifest"]
     if any(meta[k] != v for k, v in signature().items()):
         raise ValueError("Data or model changed")
-    model, processor, _ = base(cfg["seed"])
+    model, processor, mcfg = base(cfg["seed"])
+    if (len(mcfg["action"].delta_indices), model.action_head.action_horizon) != (
+        meta["horizon"],
+        meta["model_horizon"],
+    ):
+        raise ValueError("Action horizons differ from cached features")
     policy = Gr00tSimPolicyWrapper(NodePolicy(model, processor))
     net = encoder(meta["width"], cfg["p"])
     net.load_state_dict(load(out / "projection.pt"))
@@ -37,7 +42,9 @@ def evaluate(out, resets):
         if extra_path.exists()
         else {}
     )
-    hook = Correction(net.eval().cuda(), meta["horizon"], heads[0])
+    hook = Correction(
+        net.eval().cuda(), meta["horizon"], heads[0], meta["model_horizon"]
+    )
     handle = model.action_head.action_decoder.register_forward_hook(hook)
     token = secrets.token_hex(16)
     server = PolicyServer(policy=policy, host="127.0.0.1", port=0, api_token=token)

@@ -22,6 +22,8 @@ Setup creates the original loader metadata first. joint.prepare copies metadata 
 
 The pinned flow path is x_t = (1−t)ε + ta, so u = a−ε. A demonstration yields y = u−v₀. The signed target cannot be recovered by square-rooting the loss. Instead the decoder hook exposes a detached float32 prediction as a gradient leaf. For valid entries the returned unreduced loss is (v₀−u)². Differentiate the sum only with respect to that leaf and multiply by −1/2. This recovers y while leaving the backbone frozen. The code checks y² against the reported loss, validates seven contiguous coordinates and excludes the leading non-action tokens. A different action layout needs an explicit change.
 
+The LIBERO horizon L counts valid steps. GR00T may generate a longer action block of length H. The loaded processor pads on the right to H and the mask must select exactly the first L steps and seven coordinates. If the decoder has N tokens including context, cache and correct only rows [N − H, N − H + L). Keep the remaining decoder output unchanged. The cache records both lengths and evaluation checks them against the loaded model. Use a fresh tag after changing this layout.
+
 With batch B, horizon L and decoder width m, hidden states have shape B × L × m. Flattening yields BL rows. The stored training cache contains h, y, demo IDs and sampled frame identifiers. Each frame has one noise draw. At inference every flow step recomputes h. The projection is Linear(m,512), GELU, Linear(512,256). Seven outputs give W shape 256 × 7. The action solver, inverse normalization and simulator interface remain with GR00T and the existing policy wrapper. The initial parity check uses identical noise for base and zero-weight inference.
 
 ## 3. Solve the shared head
