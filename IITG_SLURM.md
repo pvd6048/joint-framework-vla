@@ -89,3 +89,13 @@ If jobs.txt contains only one calibration and it completed successfully, substit
 ### Partial submission due to a shared account quota
 
 Run `bash slurm/continue.sh pilot03 pilot 1` for one pass, substituting the existing tag, mode and seed count. Set WAIT_FOR_SLOTS=1 before the command to wait in the foreground and retry quota rejections every two minutes. Ctrl+C during the sleep stops waiting and leaves submitted jobs alone. Use only one launcher. The latest ID for each stage comes from jobs.txt. Completed dependencies are dropped and active ones retain afterok. A failed or unknown job stops resumption for inspection. Do not use a new tag or cancel unrelated jobs. Check job accounting after the last submission as well.
+
+### Resume a calibration that failed in rendering
+
+If the log shows Audits passed and then an EGL initialization error, keep the original cache and E5 fit. From the same checkout use the original tag, for example
+
+    sbatch slurm/calibration_eval.sbatch calibration04
+
+Read cal-eval-JOBID.log in the checkout. This separate job expects runs/TAG/s0-cal/E5/DONE. It checks for a nonblank task A camera frame in a clean simulator process before loading the policy. With the default Mesa setting it tries OSMesa and then software EGL. The policy keeps its CUDA allocation. No driver or package changes are made. If all renderer attempts fail, inspect the individual exceptions in the log. Missing simulator libraries may require cluster support.
+
+The job skips existing rollout files and verifies the 20 checkpoint/task records before printing CALIBRATION EVALUATION PASSED. This validates execution, independent of task success. This standalone recovery does not update any dependency ledger.

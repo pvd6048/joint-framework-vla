@@ -1,7 +1,6 @@
 """One model per arm. Switch heads and reseed the flow generator for every reset."""
 
 import json
-import os
 import secrets
 import subprocess
 import sys
@@ -13,6 +12,7 @@ import torch
 from joint.groot import Correction, base, signature
 from joint.mathops import STREAM, encoder
 from joint.run import load
+from joint.render import select_renderer
 
 
 def evaluate(out, resets):
@@ -26,6 +26,7 @@ def evaluate(out, resets):
     meta = cfg["manifest"]
     if any(meta[k] != v for k, v in signature().items()):
         raise ValueError("Data or model changed")
+    env = select_renderer()
     model, processor, mcfg = base(cfg["seed"])
     if (len(mcfg["action"].delta_indices), model.action_head.action_horizon) != (
         meta["horizon"],
@@ -56,10 +57,7 @@ def evaluate(out, resets):
 
     server.register_endpoint("select", select)
     port = server.socket.getsockopt_string(zmq.LAST_ENDPOINT).split(":")[-1]
-    env = dict(
-        os.environ,
-        CUDA_VISIBLE_DEVICES="",
-        MUJOCO_EGL_DEVICE_ID="0",
+    env.update(
         JOINT_TOKEN=token,
         JOINT_EXTRA=json.dumps(list(extra)),
     )
