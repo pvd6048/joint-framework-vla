@@ -14,7 +14,8 @@ mode=${AUX_MODE:-smoke}
 case "$mode" in
   smoke) steps=10 ;;
   train) steps=1000 ;;
-  adapted|control) steps=0 ;;
+  extend) steps=4000 ;;
+  expert|adapted|control) steps=0 ;;
   *) exit 2 ;;
 esac
 tmp=$(mktemp -d)
@@ -23,7 +24,7 @@ git archive "$AUX_REV" joint vlu slurm/env.sh | tar -x -C "$tmp"
 cd "$tmp"
 source slurm/env.sh
 set -u
-unset JOINT_ADAPTER JOINT_CURVE JOINT_EXTRA
+unset JOINT_AUX_TASKS JOINT_ADAPTER JOINT_CURVE JOINT_EXTRA
 export PYTHONUNBUFFERED=1
 runs="$VLU_STORE/runs"
 study="$runs/aux-${AUX_REV:0:10}"
@@ -32,12 +33,26 @@ mkdir -p "$root"
 exec 9>"$root/.lock"
 flock -n 9 || { echo "Mode already running"; exit 4; }
 echo "RUN $AUX_REV $mode $root"
-if ((steps)); then
-    "$MAIN_PY" -m joint.auxiliary "$root/lora" "$steps"
-    if [[ $mode == train ]]; then echo "TRAIN COMPLETE"; exit 0; fi
+if [[ $mode == expert ]]; then
+    "$MAIN_PY" -m joint.expert "$root"
+    echo "EXPERT COMPLETE"
+    exit 0
 fi
-if [[ $mode == smoke ]]; then export JOINT_ADAPTER="$root/lora/adapter.pt"; fi
-if [[ $mode == adapted ]]; then export JOINT_ADAPTER="$study/train/lora/adapter.pt"; fi
+if ((steps)); then
+    parent=()
+    if [[ $mode == extend ]]; then
+        path=$("$MAIN_PY" -m joint.positive "$study" choose extend)
+        parent=("$path")
+    fi
+    "$MAIN_PY" -m joint.auxiliary "$root/lora" "$steps" "${parent[@]}"
+    export JOINT_ADAPTER="$root/lora/adapter.pt"
+    "$MAIN_PY" -m joint.positive "$root" "$mode"
+    if [[ $mode != smoke ]]; then echo "TRAIN COMPLETE $mode"; exit 0; fi
+fi
+if [[ $mode == adapted ]]; then
+    path=$("$MAIN_PY" -m joint.positive "$study" choose adapted)
+    export JOINT_ADAPTER="$path"
+fi
 if [[ $mode != control ]]; then test -s "$JOINT_ADAPTER" || { echo "Missing adapter"; exit 3; }; fi
 for phase in cache fit eval baseline report; do
     if [[ $mode == control && $phase == baseline ]]; then continue; fi

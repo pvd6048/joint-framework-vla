@@ -165,3 +165,90 @@ class AuxiliaryTests(unittest.TestCase):
                 set(json.loads((self.root / "validation.json").read_text())["after"]),
                 set("FGHIJ"),
             )
+
+    def test_validation_budget(self):
+        before = dict.fromkeys(aux.AUX, 1.0)
+        self.assertTrue(aux.gate(before, dict.fromkeys(aux.AUX, 0.95))["passed"])
+        self.assertFalse(aux.gate(before, dict.fromkeys(aux.AUX, 0.96))["passed"])
+        self.assertFalse(aux.gate(before, dict(before, F=0.1))["passed"])
+        with self.assertRaises(ValueError):
+            aux.gate(before, dict(before, G=float("nan")))
+
+    def test_saved_splits(self):
+        rows = [(i, 0) for i in range(12)]
+        groups = aux.divide(rows)
+        self.assertEqual(aux.practice_ids(rows, groups), [6, 7, 8, 9])
+        groups[1].append(0)
+        with self.assertRaises(ValueError):
+            aux.practice_ids(rows, groups)
+
+    def test_positive_selection(self):
+        from joint.positive import choose
+
+        for name in ("train", "extend"):
+            root = self.root / name
+            (root / "lora").mkdir(parents=True)
+            (root / "lora/validation.json").write_text(
+                json.dumps(dict(passed=name == "extend"))
+            )
+        self.assertEqual(choose(self.root, "extend"), self.root / "train/lora")
+        with self.assertRaises(FileNotFoundError):
+            choose(self.root, "adapted")
+        roll = root / "positive/rollouts"
+        roll.mkdir(parents=True)
+        for k in aux.AUX:
+            (roll / f"aux-{k}-00.json").write_text(
+                json.dumps(
+                    dict(
+                        task=k,
+                        noise=100 * ord(k),
+                        init_index=0,
+                        success=False,
+                        checkpoint="aux",
+                    )
+                )
+            )
+        self.assertEqual(choose(self.root, "adapted"), root / "lora/adapter.pt")
+
+    def test_expert_commands(self):
+        from joint.expert import execute
+        import numpy as np
+
+        obs = {"state." + k: [0.0] for k in "xyz"}
+
+        def step(cmd):
+            self.assertEqual(len(cmd), 7)
+            self.assertEqual(cmd["action.gripper"].item(), 1.0)
+            return obs, 0, False, False, {"success": True}
+
+        r = execute(Namespace(step=step), np.ones((2, 7)), np.zeros((2, 3)), obs, 300)
+        self.assertEqual(r["steps"], 1)
+        self.assertTrue(r["success"])
+
+    def test_simulator_auxiliary_schedule(self):
+        import os
+        import sys
+        import runpy
+        from unittest.mock import MagicMock
+        from joint.positive import summarize
+        from vlu.tasks import TASKS, GOAL_TASK_NAMES
+
+        def episode(job):
+            k, i, *_ = job
+            self.assertEqual(TASKS[k], GOAL_TASK_NAMES[ord(k) - 65])
+            return dict(task=k, init_index=i, success=True, steps=1)
+
+        modules = {
+            "gr00t.policy.server_client": Namespace(PolicyClient=MagicMock()),
+            "zmq": Namespace(RCVTIMEO=1),
+            "vlu.eval.libero_client": Namespace(_worker={}, run_episode=episode),
+        }
+        with (
+            patch.dict(sys.modules, modules),
+            patch.dict(TASKS),
+            patch.object(sys, "argv", ["sim", str(self.root), "1", "1", "0"]),
+            patch.dict(os.environ, JOINT_TOKEN="test", JOINT_AUX_TASKS="FGHIJ"),
+        ):
+            runpy.run_module("joint.sim", run_name="__main__")
+        self.assertEqual(summarize(self.root, aux.AUX), dict.fromkeys(aux.AUX, True))
+        self.assertEqual(len(list((self.root / "rollouts").glob("*.json"))), 5)

@@ -1,6 +1,7 @@
 """F–J only low-rank training on the GR00T action transformer's attention."""
 
 import hashlib
+import json
 import math
 import random
 from pathlib import Path
@@ -117,7 +118,34 @@ def update(loss, opt, params):
     return norm.item()
 
 
-def train(out, steps, seed=0):
+def gate(before, after):
+    if set(before) != set(AUX) or set(after) != set(AUX):
+        raise ValueError("Missing validation task")
+    if any(not math.isfinite(x) or x <= 0 for x in before.values()) or any(
+        not math.isfinite(x) or x < 0 for x in after.values()
+    ):
+        raise ValueError("Invalid validation loss")
+    drop = 1 - sum(after.values()) / sum(before.values())
+    improved = sum(after[k] < before[k] for k in AUX)
+    return dict(
+        relative_drop=drop,
+        improved=improved,
+        passed=drop >= 0.05 - 1e-12 and improved >= 4,
+    )
+
+
+def practice_ids(rows, saved):
+    train, practice, held = saved
+    if any(set(practice) & set(other) for other in (train, held)) or set(train) & set(
+        held
+    ):
+        raise ValueError("Auxiliary demo leakage")
+    if tuple(saved) != divide(rows):
+        raise ValueError("Auxiliary split changed")
+    return practice
+
+
+def train(out, steps, seed=0, parent=None):
     import os
     from vlu.data import load_demos, make_sample
     from vlu.tasks import GOAL_TASK_NAMES, TASKS
@@ -138,6 +166,8 @@ def train(out, steps, seed=0):
         signature=signature(),
         revision=os.environ["AUX_REV"],
     )
+    if parent:
+        plan["parent"] = digest(parent / "adapter.pt")
     pin(out / "plan.json", plan)
     final = out / "adapter.pt"
     if final.exists():
@@ -148,7 +178,16 @@ def train(out, steps, seed=0):
     demos = load_demos(mcfg, tuple(AUX))
     splits = {k: divide(demos[k].index) for k in AUX}
     pin(out / "splits.json", {k: list(v) for k, v in splits.items()})
+    if parent and json.loads((parent / "splits.json").read_text()) != json.loads(
+        (out / "splits.json").read_text()
+    ):
+        raise ValueError("Split drift")
     pool = {k: [r for r in demos[k].index if r[0] in splits[k][0]] for k in AUX}
+
+    print(
+        "CHUNK BUDGET",
+        {k: dict(available=len(pool[k]), draws=2 * (steps // len(AUX))) for k in AUX},
+    )
 
     def loss(k, rows, noise):
         torch.manual_seed(noise)
@@ -167,7 +206,9 @@ def train(out, steps, seed=0):
     def validation():
         values = {}
         for k in AUX:
-            rows = select(demos[k].index, splits[k][2], 8, ord(k))
+            rows = select(
+                demos[k].index, splits[k][2], 32 if steps >= 1000 else 8, ord(k)
+            )
             values[k] = sum(
                 loss(k, rows[i : i + 2], 70000 + ord(k) * 100 + i).item()
                 for i in range(0, len(rows), 2)
@@ -184,9 +225,16 @@ def train(out, steps, seed=0):
     opt = torch.optim.AdamW(params, lr=plan["lr"])
     resume = out / "resume.pt"
     start = 0
-    if resume.exists():
-        checkpoint = load(resume)
-        if checkpoint["plan"] != plan:
+    if resume.exists() or parent:
+        continuing = not resume.exists()
+        checkpoint = load(parent / "resume.pt" if continuing else resume)
+        expected = plan.copy()
+        if continuing:
+            expected.pop("parent")
+            expected["steps"] = 1000
+            if checkpoint["step"] != 1000 or steps != 4000:
+                raise ValueError("Expected 1000 to 4000 step extension")
+        if checkpoint["plan"] != expected:
             raise ValueError("Changed training settings")
         restore(layers, checkpoint["weights"])
         opt.load_state_dict(checkpoint["optimizer"])
@@ -220,7 +268,9 @@ def train(out, steps, seed=0):
     model.eval().requires_grad_(False)
     after = validation()
     print("AUX AFTER", after)
-    write(out / "validation.json", dict(before=before, after=after))
+    decision = gate(before, after)
+    print("VALIDATION GATE", decision)
+    write(out / "validation.json", dict(before=before, after=after, **decision))
     save(dict(plan=plan, weights=weights(layers), step=steps), final)
     print("ADAPTER SAVED", digest(final))
 
@@ -228,4 +278,8 @@ def train(out, steps, seed=0):
 if __name__ == "__main__":
     import sys
 
-    train(Path(sys.argv[1]), int(sys.argv[2]))
+    train(
+        Path(sys.argv[1]),
+        int(sys.argv[2]),
+        parent=Path(sys.argv[3]) if len(sys.argv) > 3 else None,
+    )

@@ -210,10 +210,14 @@ def cache(root, seed, batch, limit, selection=None):
         demos = load_demos(mcfg, (k,))[k]
         picks = demos.index
         if selection is not None:
-            from joint.auxiliary import divide, select
+            from joint.auxiliary import divide, select, practice_ids
 
             if k in AUX:
-                ids = divide(picks)[1]
+                ids = (
+                    practice_ids(picks, selection["splits"][k])
+                    if "splits" in selection
+                    else divide(picks)[1]
+                )
                 picks = select(picks, ids, selection["practice_frames"], ord(k))
                 if len({j for j, _ in picks}) < 2:
                     raise ValueError("Insufficient practice coverage")

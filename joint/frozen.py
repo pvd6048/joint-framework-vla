@@ -74,12 +74,6 @@ def run(source, out, report_only):
             raise ValueError("Different baseline settings")
         return compare(source, out, seed)
 
-    import zmq
-    from vlu.eval.serve import Gr00tSimPolicyWrapper, NodePolicy, PolicyServer
-
-    meta = cfg["manifest"]
-    if not matches(meta):
-        raise ValueError("Data or model changed since calibration")
     out.mkdir(parents=True, exist_ok=True)
     marker = out / "baseline.json"
     if marker.exists():
@@ -89,9 +83,25 @@ def run(source, out, report_only):
         raise ValueError("Expected empty baseline directory")
     else:
         marker.write_text(json.dumps(contract, indent=2))
+    replay(out, cfg)
+    compare(source, out, seed)
+    print("FROZEN BASELINE PASSED")
+
+
+def replay(out, cfg, tasks=""):
+    seed = cfg["seed"]
+    import zmq
+    from vlu.eval.serve import Gr00tSimPolicyWrapper, NodePolicy, PolicyServer
+
+    meta = cfg["manifest"]
+    if not matches(meta):
+        raise ValueError("Data or model changed since calibration")
     env = select_renderer()
     model, processor, mcfg = base(seed)
-    if (len(mcfg["action"].delta_indices), model.action_head.action_horizon) != (
+    if not tasks and (
+        len(mcfg["action"].delta_indices),
+        model.action_head.action_horizon,
+    ) != (
         meta["horizon"],
         meta["model_horizon"],
     ):
@@ -107,15 +117,15 @@ def run(source, out, report_only):
 
     server.register_endpoint("select", select)
     port = server.socket.getsockopt_string(zmq.LAST_ENDPOINT).split(":")[-1]
-    env.update(JOINT_TOKEN=token, JOINT_EXTRA="[]")
+    env.update(
+        JOINT_TOKEN=token, JOINT_EXTRA="[]", JOINT_AUX_TASKS=tasks, JOINT_CURVE="0"
+    )
     threading.Thread(target=server.run, daemon=True).start()
     subprocess.run(
         [env["SIM_PY"], "-m", "joint.sim", str(out), port, "1", str(seed)],
         env=env,
         check=True,
     )
-    compare(source, out, seed)
-    print("FROZEN BASELINE PASSED")
 
 
 if __name__ == "__main__":

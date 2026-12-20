@@ -27,6 +27,14 @@ schedule.extend(
     (label, label.split("-")[-1])
     for label in json.loads(os.environ.get("JOINT_EXTRA", "[]"))
 )
+aux_tasks = os.getenv("JOINT_AUX_TASKS")
+if aux_tasks:
+    from vlu.tasks import TASKS, GOAL_TASK_NAMES
+
+    if aux_tasks not in ("F", "FGHIJ"):
+        raise ValueError(aux_tasks)
+    TASKS.update(dict(zip("FGHIJ", GOAL_TASK_NAMES[5:])))
+    schedule = [("aux", aux_tasks)]
 for i, seen in schedule:
     for task in seen:
         for reset in range(resets):

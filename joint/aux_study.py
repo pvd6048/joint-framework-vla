@@ -83,6 +83,9 @@ def main(root, previous, phase, smoke):
     arm = "E5"
     root.mkdir(exist_ok=True, parents=True)
     ids = selection(previous, smoke)
+    if os.getenv("JOINT_ADAPTER"):
+        folder = Path(os.environ["JOINT_ADAPTER"]).parent
+        ids["splits"] = json.loads((folder / "splits.json").read_text())
     pin(
         root / "study.json",
         dict(
