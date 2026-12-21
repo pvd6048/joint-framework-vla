@@ -7,7 +7,8 @@ BLOCKS = (12, 26, 28, 31)
 
 
 class Fusion:
-    def __init__(self, model, blocks=BLOCKS):
+    def __init__(self, model, blocks=BLOCKS, raw_decoder=False):
+        self.raw_decoder = raw_decoder
         self.blocks = tuple(blocks)
         if self.blocks != BLOCKS:
             raise ValueError("Unexpected fusion layout")
@@ -37,6 +38,8 @@ class Fusion:
                 raise ValueError("DiT and decoder tokens differ")
             y = x[:, real].float()
             pieces.append(F.layer_norm(y, (y.size(-1),)).to(decoder.dtype))
+        if self.raw_decoder:
+            pieces[-1] = decoder[:, real]
         return torch.cat(pieces, dim=-1)
 
     def close(self):

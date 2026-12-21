@@ -7,13 +7,13 @@ from pathlib import Path
 
 import torch
 
+from joint.heads import build
 from joint.mathops import (
     ARMS,
-    STUDY,
     AUX,
     STREAM,
+    STUDY,
     Ledger,
-    encoder,
     episode,
     mse,
     solve,
@@ -207,7 +207,14 @@ def fit(cfg, arm):
         return
     device = cfg.device
     torch.manual_seed(cfg.seed)
-    net = encoder(meta["width"], cfg.p).to(device)
+    net = build(meta, cfg.p).to(device)
+    if meta.get("fusion_arm") == "H3":
+        net.base.load_state_dict(load(root / "initial.pt"))
+        sample = load(root / "F.pt")["h"][:16].float().to(device)
+        with torch.no_grad():
+            expected = net.base(sample[..., -meta["widths"][-1]:])
+            torch.testing.assert_close(net(sample), expected, atol=0, rtol=0)
+        print("H3 zero-gate parity passed")
     if arm != "E0":
         practice(root, out, arm, net, cfg, device)
     net.eval().requires_grad_(False)

@@ -3,13 +3,16 @@
 import json
 import os
 import sys
-from pathlib import Path
 from argparse import Namespace
+from pathlib import Path
+
 import torch
-from joint.groot import cache, signature, matches
-from joint.run import load, fit
-from joint.acquisition import pin, write, STAGES
-from joint.mathops import STREAM, encoder, mse
+
+from joint.acquisition import STAGES, pin, write
+from joint.groot import cache, matches, signature
+from joint.heads import build
+from joint.mathops import STREAM, mse
+from joint.run import fit, load
 
 
 def selection(previous, smoke):
@@ -30,7 +33,7 @@ def selection(previous, smoke):
 def heldout(root, arm):
     out = root / arm
     cfg = json.loads((out / "config.json").read_text())
-    net = encoder(cfg["manifest"]["width"], cfg["p"])
+    net = build(cfg["manifest"], cfg["p"])
     net.load_state_dict(load(out / "projection.pt"))
     net.eval()
     results = {}

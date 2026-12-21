@@ -10,9 +10,10 @@ from pathlib import Path
 import torch
 
 from joint.groot import Correction, base, matches
-from joint.mathops import STREAM, encoder
-from joint.run import load
+from joint.heads import build
+from joint.mathops import STREAM
 from joint.render import select_renderer
+from joint.run import load
 
 
 def evaluate(out, resets, curve=None):
@@ -34,7 +35,7 @@ def evaluate(out, resets, curve=None):
     ):
         raise ValueError("Action horizons differ from cached features")
     policy = Gr00tSimPolicyWrapper(NodePolicy(model, processor))
-    net = encoder(meta["width"], cfg["p"])
+    net = build(meta, cfg["p"])
     net.load_state_dict(load(out / "projection.pt"))
     heads = [load(out / f"head{i}.pt")["w"].float().cuda() for i in range(len(STREAM))]
     extra_path = out / "extra.pt" if curve is None else curve / "curve.pt"
@@ -52,7 +53,11 @@ def evaluate(out, resets, curve=None):
     from joint.fusion import Fusion
 
     blocks = meta.get("selection", {}).get("blocks")
-    fusion = Fusion(model, blocks) if blocks else None
+    fusion = (
+        Fusion(model, blocks, raw_decoder=meta.get("fusion_arm") == "H3")
+        if blocks
+        else None
+    )
     hook = Correction(
         net.eval().cuda(), meta["horizon"], heads[0], meta["model_horizon"], fusion
     )
