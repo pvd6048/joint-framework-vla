@@ -40,7 +40,7 @@ def screen(base, root, spec, device="cuda", steps=1000):
     source = base / "E5/projection.pt"
     if fixed:
         meta["h0_digest"] = digest(source)
-    count = 0 if fixed or kind == "P5" else steps
+    count = 0 if fixed or kind in ("P5", "raw", "random") else steps
     pin(root / "inputs.json", {"meta": meta, "p": p, "lambda": lam, "steps": count})
     if fixed:
         save(load(source), root / "initial.pt")

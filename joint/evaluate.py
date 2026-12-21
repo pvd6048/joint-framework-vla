@@ -16,7 +16,7 @@ from joint.render import select_renderer
 from joint.run import load
 
 
-def evaluate(out, resets, curve=None):
+def evaluate(out, resets, curve=None, destination=None):
     import zmq
 
     from vlu.eval.serve import Gr00tSimPolicyWrapper, NodePolicy, PolicyServer
@@ -50,6 +50,10 @@ def evaluate(out, resets, curve=None):
         if set(extra) != {f"n{n}-{k}" for n in BUDGETS for k in STAGES}:
             raise ValueError("Incomplete acquisition heads")
         out = curve
+    if destination is not None:
+        if curve is not None or extra:
+            raise ValueError("Expected standard stream")
+        out = destination
     from joint.fusion import Fusion
 
     blocks = meta.get("selection", {}).get("blocks")

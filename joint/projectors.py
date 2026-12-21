@@ -33,6 +33,12 @@ class Fourier(nn.Module):
 
 
 def projector(kind, width, p):
+    if kind == "raw":
+        if width != p:
+            raise ValueError("Direct ridge requires the decoder width")
+        return nn.Identity()
+    if kind == "random":
+        return nn.Linear(width, p).requires_grad_(False)
     if kind == "P0":
         return encoder(width, p)
     if kind == "P1":
