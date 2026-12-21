@@ -12,7 +12,10 @@ from gr00t.policy.server_client import PolicyClient
 from vlu.eval.libero_client import _worker, run_episode
 
 out = Path(sys.argv[1])
-port, resets, seed = map(int, sys.argv[2:])
+port, resets, seed = map(int, sys.argv[2:5])
+only = sys.argv[5] if len(sys.argv) == 6 else None
+if len(sys.argv) not in (5, 6) or (only is not None and only not in set("ABCDE")):
+    raise ValueError("Invalid simulator task")
 if not 1 <= resets <= 50:
     raise ValueError("Expected 1 to 50 resets")
 client = PolicyClient(host="127.0.0.1", port=port, api_token=os.environ["JOINT_TOKEN"])
@@ -37,6 +40,8 @@ if aux_tasks:
     schedule = [("ft" if aux_tasks == "ABCDE" else "aux", aux_tasks)]
 for i, seen in schedule:
     for task in seen:
+        if only is not None and task != only:
+            continue
         for reset in range(resets):
             file = folder / f"{i}-{task}-{reset:02}.json"
             if file.exists():
@@ -51,3 +56,6 @@ for i, seen in schedule:
             tmp.write_text(json.dumps(result))
             tmp.replace(file)
         print(i, task, "finished", flush=True)
+
+if only in _worker:
+    _worker[only][0].close()

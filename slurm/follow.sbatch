@@ -15,7 +15,12 @@ export PYTHONUNBUFFERED=1 OMP_NUM_THREADS=4
 runs="$VLU_STORE/runs"
 export JOINT_ADAPTER="$runs/aux-3b074e99b2/train/lora/adapter.pt"
 unset JOINT_EXTRA JOINT_AUX_TASKS JOINT_CURVE
-root="$runs/follow-${FOLLOW_REV:0:10}/$FOLLOW_GROUP"
+tag=${FOLLOW_REV:0:10}
+if [[ ${RECOVER_BEHAVIOR:-0} == 1 ]]; then
+    [[ $FOLLOW_GROUP == behavior ]] || exit 2
+    tag=5b7b702f78
+fi
+root="$runs/follow-$tag/$FOLLOW_GROUP"
 mkdir -p "$root"
 exec 9>"$root/.lock"
 flock -n 9 || exit 4

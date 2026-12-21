@@ -16,6 +16,23 @@ from joint.render import select_renderer
 from joint.run import load
 
 
+def simulate(cmd, env, isolated):
+    if not isolated:
+        subprocess.run(cmd, env=env, check=True)
+        return
+    # One LIBERO environment per process. Try the failed scene first.
+    failed = []
+    for task in "BACDE":
+        print("SIM TASK", task, flush=True)
+        try:
+            subprocess.run([*cmd, task], env=env, check=True)
+        except subprocess.CalledProcessError as exc:
+            print("SIM FAILED", task, exc.returncode, flush=True)
+            failed.append(task)
+    if failed:
+        raise RuntimeError(f"Incomplete simulator tasks {failed}")
+
+
 def evaluate(out, resets, curve=None, destination=None):
     import zmq
 
@@ -84,7 +101,7 @@ def evaluate(out, resets, curve=None, destination=None):
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     try:
-        subprocess.run(
+        simulate(
             [
                 env["SIM_PY"],
                 "-m",
@@ -95,7 +112,7 @@ def evaluate(out, resets, curve=None, destination=None):
                 str(cfg["seed"]),
             ],
             env=env,
-            check=True,
+            isolated=destination is not None,
         )
         if hook.calls == 0 and not list((out / "rollouts").glob("*.json")):
             raise RuntimeError("No rollout output")
