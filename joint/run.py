@@ -215,7 +215,9 @@ def fit(cfg, arm):
             expected = net.base(sample[..., -meta["widths"][-1]:])
             torch.testing.assert_close(net(sample), expected, atol=0, rtol=0)
         print("H3 zero-gate parity passed")
-    if arm != "E0":
+    if meta.get("fixed_h0"):
+        net.load_state_dict(load(root / "initial.pt"))
+    elif arm != "E0" and meta.get("projector") != "P5":
         practice(root, out, arm, net, cfg, device)
     net.eval().requires_grad_(False)
     save(net.state_dict(), out / "projection.pt")

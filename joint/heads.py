@@ -51,6 +51,10 @@ class Single(nn.Module):
 
 
 def build(meta, p):
+    if "projector" in meta:
+        from joint.projectors import projector
+
+        return projector(meta["projector"], meta["width"], p)
     if "fusion_arm" not in meta:
         return encoder(meta["width"], p)
     widths = meta["widths"]
