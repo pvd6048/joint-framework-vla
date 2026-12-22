@@ -10,6 +10,8 @@ def read(path):
 
 def report(root):
     baseline = read(root / "baseline.json")
+    if not baseline:
+        baseline = read(root / "target_heldout.json")
     scores = {"FT0": baseline["macro"]} if baseline else {}
     pairs = {}
     print(

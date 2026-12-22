@@ -17,9 +17,9 @@ from joint.run import load, save
 TASKS = "ABCDE"
 
 
-def pools(demos, split):
+def pools(demos, split, tasks=TASKS):
     result = {}
-    for k in TASKS:
+    for k in tasks:
         ids = set(split[k])
         rows = [row for row in demos[k].index if row[0] in ids]
         if ids & set(split["test"][k]) or ids != {r[0] for r in rows}:
@@ -28,12 +28,12 @@ def pools(demos, split):
     return result
 
 
-def draw(pool, step, batch):
+def draw(pool, step, batch, tasks=TASKS):
     rng = random.Random(step)
     # Rotate the extra example so five consecutive batches are balanced.
     rows = [
         (k, rng.choice(pool[k]))
-        for k in (TASKS[(step * batch + i) % 5] for i in range(batch))
+        for k in (tasks[(step * batch + i) % len(tasks)] for i in range(batch))
     ]
     rng.shuffle(rows)
     return rows
@@ -75,7 +75,7 @@ def update(model, optimizer, schedule, params, microbatches, valid, accum, clip)
     return total, norm.item()
 
 
-def train(root, plan):
+def train(root, plan, tasks=TASKS):
     from transformers import get_cosine_schedule_with_warmup
     from vlu.model import (
         gr00t_config,
@@ -134,8 +134,13 @@ def train(root, plan):
         start = state["step"]
         del state
         print("FT RESUMED", start)
-    demos = load_demos(mcfg, tuple(TASKS))
-    pool = pools(demos, plan["selection"])
+    demos = load_demos(mcfg, tuple(tasks))
+    if "aux_splits" in plan:
+        from joint.auxiliary import practice_ids
+
+        for k in tasks:
+            practice_ids(demos[k].index, plan["aux_splits"][k])
+    pool = pools(demos, plan["selection"], tasks)
     batch, micro = plan["batch"], plan["micro"]
     model.train()
 
@@ -154,7 +159,7 @@ def train(root, plan):
             opt,
             sched,
             params,
-            batches(draw(pool, i, batch)),
+            batches(draw(pool, i, batch, tasks)),
             valid,
             batch // micro,
             plan["clip"],
@@ -189,7 +194,7 @@ def train(root, plan):
 
 
 @torch.no_grad()
-def heldout(root, plan):
+def heldout(root, plan, tasks=TASKS, filename="heldout.json"):
     from vlu.data import load_demos, make_sample
     from joint.mathops import AUX
 
@@ -197,7 +202,7 @@ def heldout(root, plan):
     valid = len(mcfg["action"].delta_indices)
     split = plan["selection"]
     scores = {}
-    for n, k in enumerate(TASKS, len(AUX)):
+    for n, k in enumerate(tasks, 0 if tasks == AUX else len(AUX)):
         d = load_demos(mcfg, (k,))[k]
         # Replicate cache ordering, including an odd final training row at the boundary.
         rows = [r for r in d.index if r[0] in split[k]]
@@ -216,7 +221,7 @@ def heldout(root, plan):
         print("FT HELDOUT", k, scores[k])
         del d
     scores["macro"] = sum(scores.values()) / len(scores)
-    write(root / "heldout.json", scores)
+    write(root / filename, scores)
     print("FT HELDOUT macro", scores["macro"])
 
 

@@ -144,17 +144,17 @@ class Measured(Correction):
         del self.energy
 
 
-def summarize(out, resets, corrected):
+def summarize(out, resets, corrected, group=TASKS, label="ft"):
     tasks = {}
     total = None
-    for k in TASKS:
+    for k in group:
         tasks[k] = []
         for i in range(resets):
             noise = ord(k) * 100 + i
-            r = read(out / "rollouts" / f"ft-{k}-{i:02}.json")
+            r = read(out / "rollouts" / f"{label}-{k}-{i:02}.json")
             if (r["task"], r["checkpoint"], r["init_index"], r["noise"]) != (
                 k,
-                "ft",
+                label,
                 i,
                 noise,
             ) or type(r["success"]) is not bool:

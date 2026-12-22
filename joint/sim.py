@@ -14,7 +14,8 @@ from vlu.eval.libero_client import _worker, run_episode
 out = Path(sys.argv[1])
 port, resets, seed = map(int, sys.argv[2:5])
 only = sys.argv[5] if len(sys.argv) == 6 else None
-if len(sys.argv) not in (5, 6) or (only is not None and only not in set("ABCDE")):
+allowed = "FGHIJ" if os.getenv("JOINT_AUX_TASKS") == "FGHIJ" else "ABCDE"
+if len(sys.argv) not in (5, 6) or (only is not None and only not in set(allowed)):
     raise ValueError("Invalid simulator task")
 if not 1 <= resets <= 50:
     raise ValueError("Expected 1 to 50 resets")
