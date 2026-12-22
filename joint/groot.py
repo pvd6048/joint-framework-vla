@@ -199,7 +199,17 @@ def matches(meta):
     ) == current.get("adapter_sha256")
 
 
-def cache(root, seed, batch, limit, selection=None):
+def checkpoint_digest(path):
+    import hashlib
+
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(8 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def cache(root, seed, batch, limit, selection=None, *, weights=None):
     from vlu.data import load_demos, make_sample
     from vlu.tasks import GOAL_TASK_NAMES, TASKS
 
@@ -208,11 +218,15 @@ def cache(root, seed, batch, limit, selection=None):
     contract = dict(seed=seed, batch=batch, limit=limit, **signature())
     if selection is not None:
         contract["selection"] = selection
+    if weights is not None:
+        if os.getenv("JOINT_ADAPTER"):
+            raise ValueError("Unexpected auxiliary adapter on fine-tuned model")
+        contract["ft_sha256"] = checkpoint_digest(weights)
     path = root / "inputs.pt"
     if path.exists() and load(path) != contract:
         raise ValueError("Run settings changed, use a fresh directory")
     save(contract, path)
-    model, processor, mcfg = base(seed)
+    model, processor, mcfg = base(seed) if weights is None else base(seed, weights)
     horizon = len(mcfg["action"].delta_indices)
     total = model.action_head.action_horizon
     blocks = (selection or {}).get("blocks")

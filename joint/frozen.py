@@ -88,7 +88,9 @@ def run(source, out, report_only):
     print("FROZEN BASELINE PASSED")
 
 
-def replay(out, cfg, tasks="", weights=None):
+def replay(
+    out, cfg, tasks="", weights=None, *, correction=None, resets=1, isolated=False
+):
     seed = cfg["seed"]
     import zmq
     from vlu.eval.serve import Gr00tSimPolicyWrapper, NodePolicy, PolicyServer
@@ -106,12 +108,21 @@ def replay(out, cfg, tasks="", weights=None):
         meta["model_horizon"],
     ):
         raise ValueError("Action horizons changed")
-    # No projection or decoder hook. base() may include a frozen auxiliary adapter.
+    handle = None
+    if correction is not None:
+        if (correction.horizon, correction.total) != (
+            len(mcfg["action"].delta_indices),
+            model.action_head.action_horizon,
+        ):
+            raise ValueError("FT action horizons changed")
+        handle = model.action_head.action_decoder.register_forward_hook(correction)
     policy = Gr00tSimPolicyWrapper(NodePolicy(model, processor))
     token = secrets.token_hex(16)
     server = PolicyServer(policy=policy, host="127.0.0.1", port=0, api_token=token)
 
     def select(index, noise):
+        if correction is not None:
+            correction.begin(noise, model.action_head.num_inference_timesteps)
         torch.manual_seed(noise)
         return {}
 
@@ -121,11 +132,17 @@ def replay(out, cfg, tasks="", weights=None):
         JOINT_TOKEN=token, JOINT_EXTRA="[]", JOINT_AUX_TASKS=tasks, JOINT_CURVE="0"
     )
     threading.Thread(target=server.run, daemon=True).start()
-    subprocess.run(
-        [env["SIM_PY"], "-m", "joint.sim", str(out), port, "1", str(seed)],
-        env=env,
-        check=True,
-    )
+    cmd = [env["SIM_PY"], "-m", "joint.sim", str(out), port, str(resets), str(seed)]
+    try:
+        if isolated:
+            from joint.evaluate import simulate
+
+            simulate(cmd, env, True)
+        else:
+            subprocess.run(cmd, env=env, check=True)
+    finally:
+        if handle is not None:
+            handle.remove()
 
 
 if __name__ == "__main__":
