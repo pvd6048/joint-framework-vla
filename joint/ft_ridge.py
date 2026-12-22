@@ -53,12 +53,17 @@ def score(d, prediction):
     return sum(by_demo.values()) / len(by_demo)
 
 
-def verify(folder, meta, reference):
+def verify(folder, meta, reference, weights=None):
     baseline = {}
     for k in TASKS:
         d = rows(folder, meta, k, True)
         baseline[k] = score(d, torch.zeros_like(d["y"]))
     baseline["macro"] = sum(baseline.values()) / len(TASKS)
+    if weights is not None:
+        from joint.ft_parity import audit
+
+        audit(folder, meta, reference, weights, baseline)
+        return baseline
     for k, value in baseline.items():
         if not math.isclose(value, reference[k], abs_tol=1e-5, rel_tol=1e-4):
             raise ValueError(f"FT0 mismatch {k}: {value} vs {reference[k]}")
@@ -222,7 +227,14 @@ def main(root, phase, arm):
     validate(plan, signature())
     ref = read(src / "heldout.json")
     if phase == "cache":
-        cache(folder, 0, 2, 0, selection=plan["selection"], weights=weights)
+        old = root.parent / "ft-ridge-6d4a8583ac" / "cache"
+        if not folder.exists() and (old / "manifest.pt").is_file():
+            folder.symlink_to(old, target_is_directory=True)
+            print("Reusing original cache read-only", old)
+        if not folder.is_symlink():
+            cache(folder, 0, 2, 0, selection=plan["selection"], weights=weights)
+        elif not folder.samefile(old):
+            raise ValueError("Unexpected cache link")
     meta = load(folder / "manifest.pt")
     if (
         meta["ft_sha256"] != checkpoint_digest(weights)
@@ -232,7 +244,7 @@ def main(root, phase, arm):
     ):
         raise ValueError("FT cache provenance mismatch")
     if phase == "cache":
-        baseline = verify(folder, meta, ref)
+        baseline = verify(folder, meta, ref, weights)
         write(root / "baseline.json", baseline)
         print("FT0 PARITY", baseline)
     elif phase == "fit":

@@ -70,7 +70,9 @@ def main(root, phase):
     elif phase == "cache":
         cache(folder, 0, 2, 0, selection=target, weights=weights)
         meta = load(folder / "manifest.pt")
-        baseline = ridge.verify(folder, meta, ridge.read(root / "target_heldout.json"))
+        baseline = ridge.verify(
+            folder, meta, ridge.read(root / "target_heldout.json"), weights
+        )
         write(root / "baseline.json", baseline)
         print("TRANSFER PARITY", baseline)
     elif phase == "eval-FT0":

@@ -8,7 +8,7 @@ set -eo pipefail
 umask 077
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-git archive "${AFT_REV:?}" joint vlu slurm/env.sh | tar -x -C "$tmp"
+git archive "${AFT_CODE:?}" joint vlu slurm/env.sh | tar -x -C "$tmp"
 cd "$tmp"
 source slurm/env.sh
 set -u
@@ -18,7 +18,7 @@ export TOKENIZERS_PARALLELISM=false LP_NUM_THREADS=2
 root="$VLU_STORE/runs/aux-ft-${AFT_REV:0:10}"
 exec 9>"$root/.lock"
 flock -n 9 || exit 4
-echo "START $AFT_REV $root"
+echo "START $AFT_REV $root code $AFT_CODE"
 run_phase() {
     if [[ -s "$root/$2" ]]; then echo "REUSE $1"; return 0; fi
     echo "PHASE $1"

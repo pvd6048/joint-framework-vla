@@ -82,3 +82,32 @@ offline scores available. Retries reuse completed rollouts with telemetry.
 
 Local checks use synthetic data and a simulated Slurm queue.
 Run `python -m unittest discover -s tests` from the project root.
+
+## Recovery after 23905
+
+The recovery revision supersedes the single cross-path tolerance check above.
+If present, the 6d4a8583ac cache is linked read-only by the new study.
+Only held-out batches are forwarded again, including the boundary training
+row when needed to reproduce an odd batch. Each batch is reconstructed twice
+with the original seed. The native loss is checked against the original
+record, and the FP32 decoder-hook loss against the cache. Both comparisons
+retain the original tolerances. Replayed hidden states and signed residuals
+must also match their cached rows. A separate 0.5% cross-path ceiling flags
+large differences even when both paths reproduce. This is a diagnostic
+guard, not a calibrated hardware error bound. Inspect parity.json. Downstream
+deltas use the cached zero-correction baseline for the same residuals as the
+corrected heads.
+
+Use the launch instructions above with branch recovery/ft-parity.
+The old dashboard hard-codes earlier IDs. Use slurm/ft-ridge-status.sh with
+the new FT_REV. Auxiliary job 23910 stays pinned to its submitted revision.
+Only if it later fails at this same check after checkpoint and cache creation,
+resume in the original auxiliary directory with the recovery code:
+
+```bash
+git show "$FT_REV:slurm/aux-ft.sh" | AFT_REV="$FT_REV" bash -s -- resume-23910
+```
+
+The resume launcher checks for an existing job and requires a saved
+checkpoint record and cache manifest. It preserves the auxiliary training
+revision in plan.json and logs the separate recovery code revision.
