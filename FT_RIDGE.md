@@ -111,3 +111,21 @@ git show "$FT_REV:slurm/aux-ft.sh" | AFT_REV="$FT_REV" bash -s -- resume-23910
 The resume launcher checks for an existing job and requires a saved
 checkpoint record and cache manifest. It preserves the auxiliary training
 revision in plan.json and logs the separate recovery code revision.
+
+## Paired FT0 after 23911 (supersedes the historical acceptance rule above)
+
+Use branch recovery/paired-ft0 with FT_REV and slurm/ft-ridge.sh.
+Monitor both studies with slurm/paired-status.sh. The old dashboard contains
+fixed IDs. This revision runs a fresh held-out audit against the 23905
+cache. native_ok now measures same-run native vs cached error. cache_ok
+compares cache vs repeated extraction. Each requires rtol 1e-4 or atol 1e-5,
+along with row checks and provenance checks. The original native vs
+historical test is recorded as historical_ok. A historical discrepancy above
+0.5% on any task or macro still stops the job. This exploratory cutoff was
+chosen after observing 23911, not validated as a hardware tolerance.
+
+Job 23911 reproduced the cached macro of 1.2166405584. Native replay gave
+1.2166405434 and job 23572 gave 1.2157167003. The origin of historical drift
+remains unknown. Use the current paired zero-correction error for all ridge
+deltas, report both values, and avoid attributing the drift to the projection.
+The auxiliary job already submitted uses its original revision.

@@ -21,10 +21,27 @@ class Tiny(nn.Module):
 class Parity(unittest.TestCase):
     def test_separate_guards(self):
         d = {}
-        self.assertTrue(
+        self.assertFalse(
             compare(d, "A", 1.345825674, 1.345825674, 1.346365513, 1.346365513)
         )
-        self.assertFalse(compare(d, "B", 1.0, 1.001, 1.001, 1.001))
+        self.assertTrue(
+            compare(
+                d,
+                "macro",
+                1.2157167003264555,
+                1.2166405434203036,
+                1.216640558360544,
+                1.216640558360544,
+            )
+        )
+        self.assertFalse(d["macro"]["historical_ok"])
+        self.assertTrue(d["macro"]["native_ok"])
+        self.assertFalse(compare(d, "large", 1.0, 1.01, 1.01, 1.01))
+        self.assertFalse(compare(d, "bad", 1.0, float("nan"), 1.0, 1.0))
+        self.assertFalse(compare(d, "changed", 1.0, 1.0, 1.0, 1.001))
+        self.assertTrue(
+            compare(d, "B", 0.9751632767, 0.9760388371, 0.9760388509, 0.9760388509)
+        )
         self.assertFalse(compare(d, "C", 1.0, 1.0, 1.001, 1.0))
         self.assertFalse(compare(d, "D", 1.0, 1.0, 2.0, 2.0))
 

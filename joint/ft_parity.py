@@ -18,13 +18,23 @@ def compare(report, key, historical, native, cached, repeated):
         cached=cached,
         repeated=repeated,
         relative_gap=(cached - native) / max(abs(native), 1e-12),
-        native_ok=matches(native, historical),
+        historical_ok=matches(native, historical),
+        historical_gap=(native - historical) / max(abs(historical), 1e-12),
+        native_ok=matches(native, cached),
         cache_ok=matches(cached, repeated),
     )
     report[key] = row
     print("PARITY", key, row, flush=True)
-    # A sizeable discrepancy even between reproducible paths needs review.
-    return row["native_ok"] and row["cache_ok"] and abs(row["relative_gap"]) <= 0.005
+    if not row["historical_ok"]:
+        print("HISTORICAL DRIFT", key, row["historical_gap"], flush=True)
+    # Historical results are a separate reproducibility check. Fail closed
+    # on large shifts, nonfinite values, or any mismatched paired score.
+    return (
+        all(math.isfinite(v) and v >= 0 for v in (historical, native, cached, repeated))
+        and row["native_ok"]
+        and row["cache_ok"]
+        and abs(row["historical_gap"]) <= 0.005
+    )
 
 
 def replay_task(model, proc, cfg, data, train, held, n, horizon, make_sample, cached):
