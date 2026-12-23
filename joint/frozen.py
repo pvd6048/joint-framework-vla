@@ -116,7 +116,17 @@ def replay(
         ):
             raise ValueError("FT action horizons changed")
         handle = model.action_head.action_decoder.register_forward_hook(correction)
-    policy = Gr00tSimPolicyWrapper(NodePolicy(model, processor))
+    node = NodePolicy(model, processor)
+    if hasattr(correction, "prompt"):
+        get_action = node._get_action
+
+        def conditioned(observation, options=None):
+            ((text,),) = observation["language"][node.language_key]
+            correction.prompt(text)
+            return get_action(observation, options)
+
+        node._get_action = conditioned
+    policy = Gr00tSimPolicyWrapper(node)
     token = secrets.token_hex(16)
     server = PolicyServer(policy=policy, host="127.0.0.1", port=0, api_token=token)
 
