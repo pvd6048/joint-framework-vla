@@ -52,7 +52,9 @@ class Diagnostic(unittest.TestCase):
 
     def test_noise_pairing(self):
         from types import SimpleNamespace
+
         import torch
+
         from joint.cf_replay import KEYS
         from joint.counterfactual import predict
 
