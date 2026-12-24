@@ -1,5 +1,6 @@
 """Matched acquisition on frozen auxiliary GR00T. All target statistics are separable."""
 
+import fcntl
 import math
 import os
 import sys
@@ -54,40 +55,65 @@ def features(h, code):
 
 
 def recover(model, proc, cfg, k, train, test, horizon):
-    """Replay seeded batches and verify exact pairing before attaching times."""
+    """Capture features, residuals and flow bins together on the original frame split."""
     from vlu.data import load_demos, make_sample
 
     demos = load_demos(cfg, (k,))[k]
     frames = torch.cat([train["frames"], test["frames"]]).tolist()
     head = model.action_head
-    times = []
+    times, hs, ys = [], [], []
+    for data in (train, test):
+        if not torch.equal(
+            data["frames"][:, 0].repeat_interleave(horizon), data["demo"]
+        ):
+            raise ValueError("Frame and demo mismatch")
 
     def observe(module, args):
         times.append(bins(args[1].detach().cpu(), head.num_timestep_buckets))
 
     handle = head.action_encoder.register_forward_pre_hook(observe)
     try:
-        cut = len(train["frames"])
         for i in range(0, len(frames), 2):
             torch.manual_seed((5 + TASKS.index(k)) * 100000 + i)
             batch = [make_sample(proc, cfg, demos, *row) for row in frames[i : i + 2]]
             h, y = capture(model, dict(proc.collator(batch)["inputs"]), horizon)
             if len(times) != i // 2 + 1 or times[-1].shape != (len(batch),):
                 raise ValueError("Time hook mismatch")
-            for j in range(len(batch)):
-                data, idx = (train, i + j) if i + j < cut else (test, i + j - cut)
-                sl = slice(idx * horizon, (idx + 1) * horizon)
-                for key, actual in (("h", h[j]), ("y", y[j])):
-                    torch.testing.assert_close(
-                        actual, data[key][sl], rtol=1e-4, atol=1e-5
-                    )
+            if h.shape[:2] != (len(batch), horizon) or y.shape[:2] != h.shape[:2]:
+                raise ValueError("Unexpected captured shape")
+            hs.append(h.flatten(0, 1))
+            ys.append(y.flatten(0, 1))
     finally:
         handle.remove()
-    return (
-        torch.cat(times)
-        .repeat_interleave(horizon)
-        .split([len(train["h"]), len(test["h"])])
-    )
+    full = {
+        "h": torch.cat(hs),
+        "y": torch.cat(ys),
+        "time": torch.cat(times).repeat_interleave(horizon),
+    }
+    if any(not torch.isfinite(v).all() for v in full.values()):
+        raise ValueError("Nonfinite capture")
+    result = []
+    start = 0
+    for old in (train, test):
+        end = start + len(old["demo"])
+        part = {key: v[start:end].clone() for key, v in full.items()}
+        for key in ("h", "y"):
+            if part[key].shape != old[key].shape:
+                raise ValueError("Changed layout")
+            diff = part[key].float() - old[key].float()
+            print(
+                "DRIFT",
+                k,
+                len(result),
+                key,
+                "rms",
+                diff.square().mean().sqrt().item(),
+                "max",
+                diff.abs().max().item(),
+            )
+        result.append({**part, "demo": old["demo"], "frames": old["frames"]})
+        start = end
+    return result
 
 
 def prepare(out, folder, meta, weights, arm):
@@ -99,21 +125,33 @@ def prepare(out, folder, meta, weights, arm):
     if arm in LANG:
         save(codes(model, proc, meta["width"]), out / "codes.pt")
     if arm in TIMED:
-        for k in TASKS:
-            path = out / f"time-{k}.pt"
-            if path.exists():
-                continue
-            t = recover(
-                model,
-                proc,
-                cfg,
-                k,
-                rows(folder, meta, k),
-                rows(folder, meta, k, True),
-                meta["horizon"],
-            )
-            save(t, path)
-            print("TIMES", k, [v.bincount(minlength=4).tolist() for v in t], flush=True)
+        cache = out.parent / "timed"
+        cache.mkdir(exist_ok=True)
+        for k in TASKS if arm == "X3" else TASKS[::-1]:
+            with (cache / f"{k}.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                path = cache / f"{k}.pt"
+                held = cache / f"held-{k}.pt"
+                if path.exists() and held.exists():
+                    print("REUSE", k, flush=True)
+                    continue
+                train, test = recover(
+                    model,
+                    proc,
+                    cfg,
+                    k,
+                    rows(folder, meta, k),
+                    rows(folder, meta, k, True),
+                    meta["horizon"],
+                )
+                save(test, held)
+                save(train, path)
+                print(
+                    "TIMES",
+                    k,
+                    [d["time"].bincount(minlength=4).tolist() for d in (train, test)],
+                    flush=True,
+                )
 
 
 def bank(records, arm, omit=None):
@@ -142,7 +180,7 @@ def task_data(folder, meta, out, k, arm, text, test, device):
         d["h"].float().to(device), text[instruction(k)] if arm in LANG else None
     )
     t = (
-        load(out / f"time-{k}.pt")[int(test)].to(device)
+        d["time"].to(device)
         if arm in TIMED
         else torch.zeros(len(z), device=device, dtype=torch.long)
     )
@@ -174,6 +212,13 @@ def fit(out, folder, meta, arm, baseline, device="cuda"):
         print("STATS", k, t.bincount().tolist(), flush=True)
     weights = bank(records, arm)
     save(weights, out / "fit.pt")
+    if arm in TIMED:
+        pooled = {
+            k: [tuple(sum(r[j] for r in rec) for j in (0, 1))]
+            for k, rec in records.items()
+        }
+        control = bank(pooled, "X2")["shared"][0]
+        del pooled
     # Audit one removal by an independent rebuild from retained examples.
     del records
     records = {
@@ -199,17 +244,33 @@ def fit(out, folder, meta, arm, baseline, device="cuda"):
         out / "audit.json",
         {"omitted": "B", "active": "ACDE", "relative_errors": errors},
     )
-    scores = {}
+    scores, refs, controls = {}, {}, {}
     for k in TASKS:
         d, z, t = task_data(folder, meta, out, k, arm, text, True, device)
         pred = torch.empty_like(d["y"], device=device, dtype=torch.double)
         for i, w in enumerate(weights[k if arm == "X1" else "shared"]):
             pred[t == i] = z[t == i] @ w
         ref = score(d, torch.zeros_like(d["y"]))
-        if not math.isclose(ref, baseline[k], rel_tol=1e-5):
+        if arm in TIMED:
+            controls[k] = score(d, (z @ control).cpu())
+            refs[k] = ref
+        elif not math.isclose(ref, baseline[k], rel_tol=1e-5):
             raise ValueError(f"Changed FT0 {k}")
         scores[k] = score(d, pred.cpu())
     scores["macro"] = sum(scores.values()) / len(TASKS)
+    if arm in TIMED:
+        for vals in (refs, controls):
+            vals["macro"] = sum(vals.values()) / len(TASKS)
+        report = {
+            "historical": baseline,
+            "fresh": refs,
+            "shared": controls,
+            "gain_vs_shared": controls["macro"] - scores["macro"],
+        }
+        write(out / "paired.json", report)
+        print(
+            "PAIRED", arm, refs["macro"], controls["macro"], scores["macro"], flush=True
+        )
     write(out / "heldout.json", scores)
     print("HELDOUT", arm, scores, flush=True)
 
@@ -297,7 +358,13 @@ def main(root, arm, phase):
     if phase == "prepare":
         prepare(out, folder, meta, weights, arm)
     elif phase == "fit":
-        fit(out, folder, meta, arm, read(weights.parent / "baseline.json"))
+        fit(
+            out,
+            root / "timed" if arm in TIMED else folder,
+            meta,
+            arm,
+            read(weights.parent / "baseline.json"),
+        )
     elif phase == "eval":
         evaluate(out, weights, meta, arm)
     else:

@@ -47,7 +47,12 @@ class TestXStudy(unittest.TestCase):
 
         def part(ids):
             v = torch.tensor(ids).repeat_interleave(2)[:, None].float()
-            return {"h": v, "y": v, "frames": torch.tensor([[i, 0] for i in ids])}
+            return {
+                "demo": torch.tensor(ids).repeat_interleave(2),
+                "h": v,
+                "y": v,
+                "frames": torch.tensor([[i, 0] for i in ids]),
+            }
 
         # Simulate GR00T's second positional argument with a two-input module.
         class Encoder(torch.nn.Module):
@@ -64,10 +69,14 @@ class TestXStudy(unittest.TestCase):
         ):
             train, test = part([0, 1, 2]), part([3])
             a, b = x.recover(model, proc, None, "A", train, test, 2)
-            self.assertEqual(a.tolist(), [0, 0, 1, 1, 2, 2])
-            self.assertEqual(b.tolist(), [3, 3])
+            self.assertEqual(a["time"].tolist(), [0, 0, 1, 1, 2, 2])
+            self.assertEqual(b["time"].tolist(), [3, 3])
             test["h"].zero_()
-            with self.assertRaises(AssertionError):
+            _, fresh = x.recover(model, proc, None, "A", train, test, 2)
+            self.assertEqual(fresh["h"].sum().item(), 6)
+            self.assertEqual(test["h"].sum().item(), 0)
+            test["demo"].zero_()
+            with self.assertRaises(ValueError):
                 x.recover(model, proc, None, "A", train, test, 2)
             self.assertFalse(model.action_head.action_encoder._forward_pre_hooks)
 
@@ -85,6 +94,7 @@ class TestXStudy(unittest.TestCase):
                 sel["test"][k] = [1]
                 for i, prefix in enumerate(("", "held-")):
                     d = {
+                        "time": torch.arange(32) % 4,
                         "demo": torch.full((32,), i),
                         "h": torch.randn(32, 3),
                         "y": torch.randn(32, 7),
@@ -95,9 +105,13 @@ class TestXStudy(unittest.TestCase):
                 out = p / arm
                 out.mkdir()
                 save(texts, out / "codes.pt")
-                for k in x.TASKS:
-                    save([torch.arange(32) % 4] * 2, out / f"time-{k}.pt")
+
                 x.fit(out, p, meta, arm, ref, "cpu")
+                if arm == "X4":
+                    self.assertAlmostEqual(
+                        x.read(out / "paired.json")["shared"]["macro"],
+                        x.read(p / "X2/heldout.json")["macro"],
+                    )
                 weights = load(out / "fit.pt")
                 rec = {k: load(out / f"stats-{k}.pt") for k in x.TASKS}
                 self.assertEqual(
