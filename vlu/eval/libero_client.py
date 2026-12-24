@@ -14,6 +14,7 @@ sign), so it matches how the training data was converted.
 """
 
 import argparse
+import faulthandler
 import json
 from multiprocessing import get_context
 import os
@@ -34,19 +35,30 @@ from vlu.tasks import TASKS, instruction  # noqa: E402
 LIBERO_NOOP = [0.0] * 6 + [-1.0]  # raw LIBERO action: no motion, gripper open
 
 
+def sim_progress(stage):
+    if os.environ.get("JOINT_SIM_TRACE") == "1":
+        print(time.strftime("%H:%M:%S"), "SIM", stage, flush=True)
+        # Reset at each milestone. Exit only the isolated simulator after a stall.
+        faulthandler.dump_traceback_later(240, exit=True)
+
+
 def make_env(letter: str):
     """NVIDIA's LiberoEnv for a LIBERO-Goal task, plus that task's fixed initial states."""
     from gr00t.eval.sim.LIBERO.libero_env import LiberoEnv
     from libero.libero import benchmark
     from libero.libero.utils import get_libero_path
 
+    sim_progress(f"{letter} benchmark")
     suite = benchmark.get_benchmark_dict()["libero_goal"]()
     task_id = suite.get_task_names().index(TASKS[letter])
     task = suite.get_task(task_id)
     if task.language != instruction(letter):
         raise ValueError(f"LIBERO instruction {task.language!r} != training instruction {instruction(letter)!r}")
     bddl = os.path.join(get_libero_path("bddl_files"), task.problem_folder, task.bddl_file)
-    return LiberoEnv(task_bddl_file=bddl, task_description=task.language), suite.get_task_init_states(task_id)
+    sim_progress(f"{letter} creating environment")
+    env = LiberoEnv(task_bddl_file=bddl, task_description=task.language)
+    sim_progress(f"{letter} loading initial states")
+    return env, suite.get_task_init_states(task_id)
 
 
 def to_policy_obs(obs: dict) -> dict:
@@ -75,15 +87,22 @@ def run_episode(job: tuple[str, int, int, bool, str | None]) -> dict:
         _worker[letter] = make_env(letter)
     client, (env, init_states) = _worker["client"], _worker[letter]
 
+    sim_progress(f"{letter} reset {init_index}")
     env.reset()
+    sim_progress("set initial state")
     env._env.set_init_state(init_states[init_index])
+    sim_progress("warmup")
     for _ in range(RECIPE.eval_wait_steps):
         raw_obs, _, _, _ = env._env.step(LIBERO_NOOP)
     obs = env._process_observation(raw_obs)
 
     frames, success, steps = [], False, 0
     while steps < RECIPE.eval_max_steps and not success:
+        if steps % 40 == 0:
+            sim_progress(f"{letter} reset {init_index} requesting action at {steps}")
         action, _ = client.get_action(to_policy_obs(obs))
+        if steps == 0:
+            sim_progress("first action received")
         for k in range(RECIPE.n_action_steps):
             obs, _, _, _, info = env.step({key: value[0, k] for key, value in action.items()})
             steps += 1

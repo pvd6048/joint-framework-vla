@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from gr00t.policy.server_client import PolicyClient
 
-from vlu.eval.libero_client import _worker, run_episode
+from vlu.eval.libero_client import _worker, run_episode, sim_progress
 
 out = Path(sys.argv[1])
 port, resets, seed = map(int, sys.argv[2:5])
@@ -50,12 +50,14 @@ for i, seen in schedule:
             noise = seed * 10000 + 100 * ord(task) + reset
             np.random.seed(noise)
             random.seed(noise)
+            sim_progress(f"select {task} reset {reset}")
             client.call_endpoint("select", dict(index=i, noise=noise))
             result = run_episode((task, reset, port, False, None))
             result.update(checkpoint=i, noise=noise, success=bool(result["success"]))
             tmp = file.with_suffix(".tmp")
             tmp.write_text(json.dumps(result))
             tmp.replace(file)
+            sim_progress(f"saved {file.name} success={result['success']}")
         print(i, task, "finished", flush=True)
 
 if only in _worker:
