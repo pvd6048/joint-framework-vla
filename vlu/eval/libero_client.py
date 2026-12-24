@@ -42,8 +42,9 @@ def make_env(letter: str):
     from libero.libero.utils import get_libero_path
 
     sim_progress(f"{letter} benchmark")
-    suite = benchmark.get_benchmark_dict()["libero_goal"]()
-    task_id = suite.get_task_names().index(TASKS[letter])
+    suite = benchmark.get_benchmark_dict()["libero_90" if letter == "K" else "libero_goal"]()
+    name = "KITCHEN_SCENE1_" + TASKS[letter] if letter == "K" else TASKS[letter]
+    task_id = suite.get_task_names().index(name)
     task = suite.get_task(task_id)
     if task.language != instruction(letter):
         raise ValueError(f"LIBERO instruction {task.language!r} != training instruction {instruction(letter)!r}")

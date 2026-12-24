@@ -89,10 +89,18 @@ class TaskDemos:
 
 
 def load_demos(modality_configs: dict, letters=tuple(TASKS)) -> dict[str, TaskDemos]:
-    loader = episode_loader(modality_configs)
+    goal_loader = episode_loader(modality_configs)
     action_horizon = len(modality_configs["action"].delta_indices)
     demos = {}
     for letter in letters:
+        loader = goal_loader
+        if letter == "K":
+            import os
+            from pathlib import Path
+            from joint.bottom_data import TEXT
+            if instruction(letter) != TEXT:
+                raise ValueError("Unexpected auxiliary drawer instruction")
+            loader = LeRobotEpisodeLoader(Path(os.environ["K_DATA"]), modality_configs, video_backend=VIDEO_BACKEND)
         positions = [
             i
             for i, meta in enumerate(loader.episodes_metadata)

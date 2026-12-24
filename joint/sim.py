@@ -16,6 +16,8 @@ out = Path(sys.argv[1])
 port, resets, seed = map(int, sys.argv[2:5])
 only = sys.argv[5] if len(sys.argv) == 6 else None
 allowed = "FGHIJ" if os.getenv("JOINT_AUX_TASKS") == "FGHIJ" else "ABCDE"
+if os.getenv("JOINT_AUX_TASKS") == "K":
+    allowed = "K"
 if len(sys.argv) not in (5, 6) or (only is not None and only not in set(allowed)):
     raise ValueError("Invalid simulator task")
 start = int(os.getenv("JOINT_RESET_START", "0"))
@@ -37,9 +39,12 @@ aux_tasks = os.getenv("JOINT_AUX_TASKS")
 if aux_tasks:
     from vlu.tasks import TASKS, GOAL_TASK_NAMES
 
-    if aux_tasks not in ("F", "FGHIJ", "ABCDE"):
+    if aux_tasks not in ("F", "FGHIJ", "ABCDE", "K"):
         raise ValueError(aux_tasks)
     TASKS.update(dict(zip("FGHIJ", GOAL_TASK_NAMES[5:])))
+    if aux_tasks == "K":
+        from joint.bottom_data import TEXT
+        TASKS["K"] = TEXT.replace(" ", "_")
     schedule = [("ft" if aux_tasks == "ABCDE" else "aux", aux_tasks)]
 for i, seen in schedule:
     for task in seen:
