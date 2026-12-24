@@ -22,7 +22,8 @@ def simulate(cmd, env, isolated):
         return
     # One LIBERO environment per process. Try the failed scene first.
     failed = []
-    for task in "FGHIJ" if env.get("JOINT_AUX_TASKS") == "FGHIJ" else "BACDE":
+    tasks = "FGHIJ" if env.get("JOINT_AUX_TASKS") == "FGHIJ" else "BACDE"
+    for task in "AD" if env.get("JOINT_DRAWER_PROBE") == "1" else tasks:
         print("SIM TASK", task, flush=True)
         try:
             subprocess.run([*cmd, task], env=env, check=True)

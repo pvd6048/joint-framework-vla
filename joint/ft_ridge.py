@@ -1,4 +1,5 @@
 """Post-FT residual diagnostics. No deletion claim for a target-trained base."""
+
 import json
 import math
 import os
@@ -149,12 +150,12 @@ class Measured(Correction):
         del self.energy
 
 
-def summarize(out, resets, corrected, group=TASKS, label="ft"):
+def summarize(out, resets, corrected, group=TASKS, label="ft", start=0):
     tasks = {}
     total = None
     for k in group:
         tasks[k] = []
-        for i in range(resets):
+        for i in range(start, start + resets):
             noise = ord(k) * 100 + i
             r = read(out / "rollouts" / f"{label}-{k}-{i:02}.json")
             if (r["task"], r["checkpoint"], r["init_index"], r["noise"]) != (
@@ -201,7 +202,7 @@ def evaluate(out, weights, meta, arm):
         # A crash can leave a rollout without its final energy record. Recompute it.
         for k in TASKS:
             for i in range(RESETS):
-                if not (out / f"energy-{ord(k)*100+i}.json").exists():
+                if not (out / f"energy-{ord(k) * 100 + i}.json").exists():
                     (out / "rollouts" / f"ft-{k}-{i:02}.json").unlink(missing_ok=True)
     replay(
         out,

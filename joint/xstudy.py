@@ -17,8 +17,8 @@ from joint.run import load, save
 from vlu.tasks import instruction
 
 ARMS = ("X1", "X2", "X3", "X4")
-LANG = ("X2", "X4")
-TIMED = ("X3", "X4")
+LANG = ("X2", "X4", "X5")
+TIMED = ("X3", "X4", "X5")
 
 
 def bins(t, buckets):
@@ -179,6 +179,15 @@ def task_data(folder, meta, out, k, arm, text, test, device):
     z = features(
         d["h"].float().to(device), text[instruction(k)] if arm in LANG else None
     )
+    if arm == "X5":
+        from joint.extended import augment
+
+        p = (
+            load(out / f"state-{k}.pt")[int(test)]
+            .to(device)
+            .repeat_interleave(meta["horizon"], 0)
+        )
+        z = augment(z, d["h"].float().to(device), p, load(out / "matrix.pt").to(device))
     t = (
         d["time"].to(device)
         if arm in TIMED

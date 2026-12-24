@@ -13,10 +13,11 @@ BOXES = [
 MID = "wooden_cabinet_1_middle_level"
 
 
-def geometry(m):
+def geometry(m, joint=MID):
     import mujoco as mj
 
-    body = m.joint(MID).bodyid[0]
+    body = m.joint(joint).bodyid[0]
+    boxes = BOXES if joint == MID else [(x, y, 0.18393) for x, y, _ in BOXES]
     fingers = {}
     pads = {}
     handle = {}
@@ -36,7 +37,7 @@ def geometry(m):
         if "wooden_cabinet" in b:
             cabinet[i] = b
         if m.geom_bodyid[i] == body and m.geom_type[i] == mj.mjtGeom.mjGEOM_BOX:
-            for pos, label in zip(BOXES, ["bar", "support1", "support2"]):
+            for pos, label in zip(boxes, ["bar", "support1", "support2"]):
                 if np.allclose(m.geom_pos[i], pos, atol=1e-5):
                     handle[i] = label
     if (
@@ -51,9 +52,9 @@ def geometry(m):
 
 
 class Sensor:
-    def __init__(self, m, d):
+    def __init__(self, m, d, joint=MID):
         self.m, self.d = m, d
-        self.fingers, self.pads, self.handle, self.cabinet = geometry(m)
+        self.fingers, self.pads, self.handle, self.cabinet = geometry(m, joint)
         self.samples = []
         self.step = 0
 

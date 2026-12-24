@@ -123,6 +123,8 @@ def replay(
         def conditioned(observation, options=None):
             ((text,),) = observation["language"][node.language_key]
             correction.prompt(text)
+            if hasattr(correction, "observe_state"):
+                correction.observe_state(observation["state"])
             return get_action(observation, options)
 
         node._get_action = conditioned

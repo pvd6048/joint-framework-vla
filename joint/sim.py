@@ -18,7 +18,8 @@ only = sys.argv[5] if len(sys.argv) == 6 else None
 allowed = "FGHIJ" if os.getenv("JOINT_AUX_TASKS") == "FGHIJ" else "ABCDE"
 if len(sys.argv) not in (5, 6) or (only is not None and only not in set(allowed)):
     raise ValueError("Invalid simulator task")
-if not 1 <= resets <= 50:
+start = int(os.getenv("JOINT_RESET_START", "0"))
+if start < 0 or not 1 <= resets <= 50 - start:
     raise ValueError("Expected 1 to 50 resets")
 client = PolicyClient(host="127.0.0.1", port=port, api_token=os.environ["JOINT_TOKEN"])
 client.socket.setsockopt(__import__("zmq").RCVTIMEO, 180000)
@@ -44,7 +45,7 @@ for i, seen in schedule:
     for task in seen:
         if only is not None and task != only:
             continue
-        for reset in range(resets):
+        for reset in range(start, start + resets):
             file = folder / f"{i}-{task}-{reset:02}.json"
             if file.exists():
                 continue
@@ -53,7 +54,12 @@ for i, seen in schedule:
             random.seed(noise)
             sim_progress(f"select {task} reset {reset}")
             client.call_endpoint("select", dict(index=i, noise=noise))
-            result = run_episode((task, reset, port, False, None))
+            if os.getenv("JOINT_DRAWER_PROBE") == "1":
+                from joint.drawer_probe import measure
+
+                result = measure(out, task, reset, port)
+            else:
+                result = run_episode((task, reset, port, False, None))
             result.update(checkpoint=i, noise=noise, success=bool(result["success"]))
             tmp = file.with_suffix(".tmp")
             tmp.write_text(json.dumps(result))
