@@ -14,7 +14,6 @@ sign), so it matches how the training data was converted.
 """
 
 import argparse
-import faulthandler
 import json
 from multiprocessing import get_context
 import os
@@ -29,17 +28,11 @@ import numpy as np  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # project root, for vlu.*
 from vlu.config import RECIPE  # noqa: E402
+from vlu.eval.sim_trace import sim_progress  # noqa: E402
 from vlu.nodes import Node  # noqa: E402
 from vlu.tasks import TASKS, instruction  # noqa: E402
 
 LIBERO_NOOP = [0.0] * 6 + [-1.0]  # raw LIBERO action: no motion, gripper open
-
-
-def sim_progress(stage):
-    if os.environ.get("JOINT_SIM_TRACE") == "1":
-        print(time.strftime("%H:%M:%S"), "SIM", stage, flush=True)
-        # Reset at each milestone. Exit only the isolated simulator after a stall.
-        faulthandler.dump_traceback_later(240, exit=True)
 
 
 def make_env(letter: str):

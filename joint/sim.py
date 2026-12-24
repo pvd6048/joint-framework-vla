@@ -9,7 +9,8 @@ from pathlib import Path
 import numpy as np
 from gr00t.policy.server_client import PolicyClient
 
-from vlu.eval.libero_client import _worker, run_episode, sim_progress
+from vlu.eval.libero_client import _worker, run_episode
+from vlu.eval.sim_trace import sim_progress
 
 out = Path(sys.argv[1])
 port, resets, seed = map(int, sys.argv[2:5])
