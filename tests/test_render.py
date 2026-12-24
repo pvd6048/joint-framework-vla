@@ -1,7 +1,8 @@
 import os
 import unittest
-from unittest.mock import patch
 from subprocess import CompletedProcess, TimeoutExpired
+from unittest.mock import patch
+
 from joint.render import select_renderer
 
 
@@ -37,3 +38,16 @@ class TestRender(unittest.TestCase):
         run.return_value = CompletedProcess([], 0, "no image")
         with self.assertRaisesRegex(RuntimeError, "rendering failed"):
             select_renderer()
+
+    @patch.dict(os.environ, JOINT_EGL_RECOVERY="1")
+    @patch("joint.render.subprocess.run")
+    def test_recovery(self, run):
+        run.side_effect = [TimeoutExpired([], 300), CompletedProcess([], 0)]
+        env = select_renderer()
+        self.assertEqual(run.call_count, 2)
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs["timeout"], 300)
+            self.assertEqual(call.kwargs["env"]["MUJOCO_EGL_DEVICE_ID"], "0")
+            self.assertTrue(call.kwargs["check"])
+        self.assertEqual(env["MUJOCO_GL"], "egl")
+        self.assertEqual(os.environ["CUDA_VISIBLE_DEVICES"], "MIG-test")

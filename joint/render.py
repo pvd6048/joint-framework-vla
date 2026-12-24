@@ -17,6 +17,12 @@ def candidates(parent):
     # Render on CPU. Never change device visibility for the policy process.
     env.update(LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe", LP_NUM_THREADS="2")
     env.pop("MUJOCO_EGL_DEVICE_ID", None)
+    if env.get("JOINT_EGL_RECOVERY") == "1":
+        yield (
+            "Mesa EGL 0",
+            dict(env, MUJOCO_EGL_DEVICE_ID="0", EGL_PLATFORM="surfaceless"),
+        )
+        return
     yield "OSMesa", dict(env, MUJOCO_GL="osmesa", PYOPENGL_PLATFORM="osmesa")
     # Mesa may enumerate DRM devices before its software device. Try explicit
     # Mesa indices on the eight-card IITG node, including software EGL.
@@ -34,6 +40,27 @@ def candidates(parent):
 
 
 def select_renderer():
+    if os.getenv("JOINT_EGL_RECOVERY") == "1":
+        # Keep diagnostics live even if a native call never returns.
+        label, env = next(candidates(os.environ))
+        if label != "Mesa EGL 0":
+            raise RuntimeError("Recovery requires Mesa")
+        for attempt in (1, 2):
+            print("Testing", label, "attempt", attempt, flush=True)
+            try:
+                subprocess.run(
+                    [env["SIM_PY"], "-u", "-m", "joint.render"],
+                    env=env,
+                    timeout=300,
+                    check=True,
+                )
+            except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as exc:
+                print("Renderer probe failed", exc, flush=True)
+                if attempt == 2:
+                    raise
+            else:
+                print("Renderer passed:", label, flush=True)
+                return env
     errors = []
     for label, env in candidates(os.environ):
         print("Testing LIBERO renderer", label, flush=True)
@@ -41,6 +68,7 @@ def select_renderer():
             proc = subprocess.run(
                 [env["SIM_PY"], "-u", "-m", "joint.render"],
                 env=env,
+                check=False,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -75,4 +103,10 @@ def probe():
 
 
 if __name__ == "__main__":
+    if os.getenv("JOINT_EGL_RECOVERY") == "1":
+        import faulthandler
+
+        faulthandler.enable()
+        faulthandler.dump_traceback_later(60, repeat=True)
+        print("Starting LIBERO import", flush=True)
     probe()
