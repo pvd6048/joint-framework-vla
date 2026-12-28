@@ -25,11 +25,19 @@ def simulate(cmd, env, isolated):
     tasks = "FGHIJ" if env.get("JOINT_AUX_TASKS") == "FGHIJ" else "BACDE"
     for task in "AD" if env.get("JOINT_DRAWER_PROBE") == "1" else tasks:
         print("SIM TASK", task, flush=True)
-        try:
-            subprocess.run([*cmd, task], env=env, check=True)
-        except subprocess.CalledProcessError as exc:
-            print("SIM FAILED", task, exc.returncode, flush=True)
-            failed.append(task)
+        retries = 3 if env.get("JOINT_X67_RETRY") == "1" else 0
+        for attempt in range(retries + 1):
+            try:
+                subprocess.run([*cmd, task], env=env, check=True)
+                break
+            except subprocess.CalledProcessError as exc:
+                print("SIM FAILED", task, exc.returncode, flush=True)
+                if attempt == retries:
+                    if retries:
+                        raise
+                    failed.append(task)
+                else:
+                    print("SIM RETRY", task, attempt + 1, flush=True)
     if failed:
         raise RuntimeError(f"Incomplete simulator tasks {failed}")
 

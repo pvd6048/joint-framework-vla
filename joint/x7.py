@@ -71,25 +71,29 @@ def fit(src, timed, meta, text, selected, device):
 
 
 def main(root, n):
-    from joint.frozen import replay
-
     if os.getenv("JOINT_ADAPTER"):
         raise ValueError("Expected frozen F-J model")
     src, weights, meta, plan = verified_source(root)
     timed = root.parent / f"xstudy-{SOURCE[:10]}" / "timed"
-    ref = baseline(src)
+    run(root, n, src, timed, weights, meta, plan, src, os.environ["X7_REV"], Context)
+
+
+def run(root, n, src, timed, weights, meta, plan, reference, revision, context):
+    from joint.frozen import replay
+
+    ref = baseline(reference)
     selected = {k: support(meta["selection"], k, n) for k in TASKS}
     out = root / f"n{n}"
     out.mkdir(exist_ok=True)
     pin(
         out / "plan.json",
         {
-            "revision": os.environ["X7_REV"],
+            "revision": revision,
             "original": plan,
             "shots": n,
             "support": selected,
             "test": meta["selection"]["test"],
-            "reference": checkpoint_digest(src / "results.json"),
+            "reference": checkpoint_digest(reference / "results.json"),
             "ridge_lambda": 1.0,
         },
     )
@@ -99,7 +103,7 @@ def main(root, n):
     write(out / "counts.json", counts)
     print("HELDOUT", errors)
     # Keep only ephemeral contexts in memory. No persistent fit or updates.
-    hook = Context("X5", heads, text, meta, out)
+    hook = context("X5", heads, text, meta, out)
     hook.matrix = load(src / "matrix.pt").cuda()
     hook.net = hook.mapped
     for k in TASKS:
