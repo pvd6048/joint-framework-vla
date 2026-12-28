@@ -145,9 +145,7 @@ def evaluate(out, src, fit, weights, meta, drawer):
     summarize(out, n, True, group, start=start)
 
 
-def main(root, phase):
-    if phase not in (*PHASES, "drawer", "prepare") or os.getenv("JOINT_ADAPTER"):
-        raise ValueError(phase)
+def verified_source(root):
     ext = root.parent / f"extended-{ORIGINAL[:10]}"
     src = ext / "X5"
     weights, meta, _ = study(root.parent, "FT0")
@@ -178,6 +176,13 @@ def main(root, phase):
         or not torch.equal(load(src / "matrix.pt"), projection(meta["width"]))
     ):
         raise ValueError("X5 source mismatch")
+    return src, weights, meta, plan
+
+
+def main(root, phase):
+    if phase not in (*PHASES, "drawer", "prepare") or os.getenv("JOINT_ADAPTER"):
+        raise ValueError(phase)
+    src, weights, meta, plan = verified_source(root)
     drawer = phase == "drawer"
     before = baseline(src)
     pin(
@@ -206,8 +211,8 @@ def main(root, phase):
         metrics = {}
         for name, folder in (
             ("X5", out),
-            ("X4", ext / "drawer/X4"),
-            ("target", ext / "drawer/target"),
+            ("X4", src.parent / "drawer/X4"),
+            ("target", src.parent / "drawer/target"),
         ):
             rows = baseline(folder, "AD", 0, 3)
             vals = read(folder / "contacts.json")
