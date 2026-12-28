@@ -1,9 +1,10 @@
 #!/bin/bash
-#SBATCH --partition=gpu_large
-#SBATCH --gres=gpu:4g.96gb:1
+#SBATCH --partition=gpu_medium
+#SBATCH --gres=gpu:2g.48gb:1
 #SBATCH --cpus-per-task=6
-#SBATCH --mem=64G
-#SBATCH --time=12:00:00
+#SBATCH --mem=48G
+#SBATCH --time=24:00:00
+#SBATCH --time-min=10:00:00
 set -eo pipefail
 umask 077
 tmp=$(mktemp -d)
@@ -18,6 +19,10 @@ export PYTHONUNBUFFERED=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREA
 export TOKENIZERS_PARALLELISM=false VLU_RENDER=mesa JOINT_EGL_RECOVERY=1 JOINT_SIM_TRACE=1
 root="$VLU_STORE/runs/bottom-${BOTTOM_REV:0:10}"
 export K_DATA="$root/bottom-data"
+export X6_FRAME_DIR="$root/frame-cache"
+mkdir -p "$X6_FRAME_DIR"
+export MALLOC_ARENA_MAX=2
+echo "X6 medium $BOTTOM_REV job $SLURM_JOB_ID"
 exec 9>"$root/.lock"
 flock -n 9 || exit 4
 phase() {

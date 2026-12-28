@@ -75,7 +75,8 @@ def update(model, optimizer, schedule, params, microbatches, valid, accum, clip)
     return total, norm.item()
 
 
-def train(root, plan, tasks=TASKS):
+def train(root, plan, tasks=TASKS, *, medium=False):
+    from joint.medium import load_training, peak, resume_state
     from transformers import get_cosine_schedule_with_warmup
     from vlu.model import (
         gr00t_config,
@@ -123,7 +124,7 @@ def train(root, plan, tasks=TASKS):
     resume = root / "resume.pt"
     start = 0
     if resume.exists():
-        state = load(resume)
+        state = resume_state(resume) if medium else load(resume)
         if state["plan"] != plan or list(state["weights"]) != list(named):
             raise ValueError("Resume mismatch")
         with torch.no_grad():
@@ -134,7 +135,7 @@ def train(root, plan, tasks=TASKS):
         start = state["step"]
         del state
         print("FT RESUMED", start)
-    demos = load_demos(mcfg, tuple(tasks))
+    demos = load_training(mcfg, tasks, plan) if medium else load_demos(mcfg, tuple(tasks))
     if "aux_splits" in plan:
         from joint.auxiliary import practice_ids
 
@@ -189,7 +190,17 @@ def train(root, plan, tasks=TASKS):
                 resume,
             )
             print("FT CHECKPOINT", i + 1)
+            if medium:
+                peak(i + 1)
+    if medium:
+        import gc
+        # Drop decoded image views and optimizer state before CPU serialization.
+        del demos, pool, opt, sched
+        gc.collect()
+        peak("before-export")
     save_weights(model, final)
+    if medium:
+        peak("export")
     print("FT TRAINED")
 
 

@@ -88,26 +88,33 @@ class TaskDemos:
         return f"TaskDemos({self.letter}: {len(self.episodes)} demos, {len(self.index)} frames)"
 
 
+def demo_source(modality_configs, letter, goal_loader=None):
+    if goal_loader is None:
+        goal_loader = episode_loader(modality_configs)
+    loader = goal_loader
+    if letter == "K":
+        import os
+        from pathlib import Path
+        from joint.bottom_data import TEXT
+        if instruction(letter) != TEXT:
+            raise ValueError("Unexpected auxiliary drawer instruction")
+        loader = LeRobotEpisodeLoader(Path(os.environ["K_DATA"]), modality_configs, video_backend=VIDEO_BACKEND)
+    positions = [
+        i
+        for i, meta in enumerate(loader.episodes_metadata)
+        if meta["tasks"][0].strip().lower() == instruction(letter)
+    ]
+    if not positions:
+        raise ValueError(f"No demos of task {letter} ({instruction(letter)!r}) in {GOAL_DATASET}")
+    return loader, positions
+
+
 def load_demos(modality_configs: dict, letters=tuple(TASKS)) -> dict[str, TaskDemos]:
     goal_loader = episode_loader(modality_configs)
     action_horizon = len(modality_configs["action"].delta_indices)
     demos = {}
     for letter in letters:
-        loader = goal_loader
-        if letter == "K":
-            import os
-            from pathlib import Path
-            from joint.bottom_data import TEXT
-            if instruction(letter) != TEXT:
-                raise ValueError("Unexpected auxiliary drawer instruction")
-            loader = LeRobotEpisodeLoader(Path(os.environ["K_DATA"]), modality_configs, video_backend=VIDEO_BACKEND)
-        positions = [
-            i
-            for i, meta in enumerate(loader.episodes_metadata)
-            if meta["tasks"][0].strip().lower() == instruction(letter)
-        ]
-        if not positions:
-            raise ValueError(f"No demos of task {letter} ({instruction(letter)!r}) in {GOAL_DATASET}")
+        loader, positions = demo_source(modality_configs, letter, goal_loader)
         demos[letter] = TaskDemos(letter, [loader[i] for i in positions], action_horizon)
         print(f"loaded {demos[letter]}", flush=True)
     return demos

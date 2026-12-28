@@ -61,7 +61,7 @@ def main(root, phase):
             if digest(data / path) != expected:
                 raise ValueError(path)
         print("AUX TRAIN", GROUP, plan["steps"], TEXT)
-        ft.train(root, plan, tasks=GROUP)
+        ft.train(root, plan, tasks=GROUP, medium=True)
         pin(root / "checkpoint.json", {"sha256": checkpoint_digest(weights)})
         return
     sha = read(root / "checkpoint.json")["sha256"]

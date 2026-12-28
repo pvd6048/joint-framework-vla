@@ -14,7 +14,7 @@ if [[ ${BOTTOM_STATUS:-0} == 1 ]]; then
     fi
     for f in "$root"/*.log; do
         [[ -f $f ]] || continue
-        grep -E 'PHASE|FT STEP|BEHAVIOR|HELDOUT|Error:|COMPLETE' "$f" | tail -6 || true
+        grep -E 'HOST PEAK|TRAIN DATA|PHASE|FT STEP|BEHAVIOR|HELDOUT|Error:|COMPLETE' "$f" | tail -6 || true
     done
     python3 - "$root" <<'PY'
 import pathlib,json,sys
@@ -34,6 +34,11 @@ if grep -Fxq "$name" <<<"$active" || [[ -f "$root/DONE" ]]; then echo "Already q
 for f in compare-07e1fe6531/ft/plan.json aux-3b074e99b2/train/lora/splits.json extended-0108b8fbab/X5/results.json; do
     test -s "$VLU_STORE/runs/$f" || { echo "Missing $f"; exit 1; }
 done
+previous="$VLU_STORE/runs/bottom-5fb098304a/bottom-data"
+if [[ ! -e "$K_DATA" && -s "$previous/ready.json" ]]; then
+    ln -s "$previous" "$K_DATA"
+    echo "Reusing staged K dataset"
+fi
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 git archive "$BOTTOM_REV" joint vlu | tar -x -C "$tmp"
@@ -41,8 +46,17 @@ if [[ ! -s "$K_DATA/ready.json" ]]; then
     (cd "$tmp"; unset HF_HUB_OFFLINE TRANSFORMERS_OFFLINE; export PYTHONPATH="$tmp" HF_HUB_DISABLE_XET=1 HF_HUB_DOWNLOAD_TIMEOUT=90; "$MAIN_PY" -m joint.bottom_data)
 fi
 test -s "$K_DATA/ready.json"
+# 24158 carries the original 64G script. Replace only this user's pending copy.
+old=$(squeue -h -u "$USER" -o '%i %j %T' | awk '$1==24158 {print $2, $3}')
+if [[ -n "$old" && "$old" != "pranav-K-medium PENDING" ]]; then
+    echo "Check 24158 before replacing it: $old"; exit 1
+fi
 id=$(git show "$BOTTOM_REV:slurm/bottom.sbatch" | sbatch --export=ALL --parsable -J "$name" -o "$root/%j.log")
 id=${id%%;*}
 [[ $id =~ ^[0-9]+$ ]]
 echo "$id" >> "$root/jobs.txt"
 echo "Submitted bottom drawer study $id"
+if [[ -n "$old" ]]; then
+    scancel --state=PENDING 24158
+fi
+squeue -u "$USER" -o "%.10i %.20j %.12P %.12T %.12M %.45R"
