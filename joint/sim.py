@@ -37,13 +37,14 @@ schedule.extend(
 )
 aux_tasks = os.getenv("JOINT_AUX_TASKS")
 if aux_tasks:
-    from vlu.tasks import TASKS, GOAL_TASK_NAMES
+    from vlu.tasks import GOAL_TASK_NAMES, TASKS
 
     if aux_tasks not in ("F", "FGHIJ", "ABCDE", "K"):
         raise ValueError(aux_tasks)
     TASKS.update(dict(zip("FGHIJ", GOAL_TASK_NAMES[5:])))
     if aux_tasks == "K":
         from joint.bottom_data import TEXT
+
         TASKS["K"] = TEXT.replace(" ", "_")
     schedule = [("ft" if aux_tasks == "ABCDE" else "aux", aux_tasks)]
 for i, seen in schedule:
@@ -58,11 +59,15 @@ for i, seen in schedule:
             np.random.seed(noise)
             random.seed(noise)
             sim_progress(f"select {task} reset {reset}")
-            client.call_endpoint("select", dict(index=i, noise=noise))
+            client.call_endpoint("select", {"index": i, "noise": noise})
             if os.getenv("JOINT_DRAWER_PROBE") == "1":
                 from joint.drawer_probe import measure
 
                 result = measure(out, task, reset, port)
+            elif os.getenv("JOINT_MECH_GROUP") == "BE":
+                from joint.bowl_probe import measure
+
+                result = measure(task, reset, port)
             else:
                 result = run_episode((task, reset, port, False, None))
             result.update(checkpoint=i, noise=noise, success=bool(result["success"]))
