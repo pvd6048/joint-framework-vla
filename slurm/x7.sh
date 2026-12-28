@@ -7,7 +7,7 @@ source slurm/env.sh
 runs="$VLU_STORE/runs"
 root="$runs/x7-${X7_REV:0:10}"
 src="$runs/extended-0108b8fbab/X5"
-timed="$runs/xstudy-51a3602a3c"
+timed="$runs/xstudy-51a3602a3c/timed"
 echo "STUDY $root"
 if [[ ${X7_STATUS:-0} == 1 ]]; then
     if [[ -s "$root/jobs.txt" ]]; then
